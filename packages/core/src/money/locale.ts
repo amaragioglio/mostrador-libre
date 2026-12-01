@@ -87,6 +87,33 @@ interface StrippedInput {
 }
 
 /**
+ * Si `text` empieza (o termina) con uno de los textos de moneda, devuelve
+ * cuántos caracteres ocupa. Compara sin espacios ni mayúsculas y prueba del
+ * texto más largo al más corto, así "Bs.50" reconoce "Bs." completo y el punto
+ * nunca se confunde con un separador decimal.
+ */
+function affixLength(text: string, currencyTexts: readonly string[], atEnd: boolean): number {
+  const chars = atEnd ? [...text].reverse() : [...text];
+  for (const affix of currencyTexts) {
+    const target = atEnd ? [...affix].reverse() : [...affix];
+    let i = 0;
+    let j = 0;
+    while (i < chars.length && j < target.length) {
+      const char = chars[i] ?? "";
+      if (SPACE.test(char)) {
+        i++;
+        continue;
+      }
+      if (char.toLowerCase() !== target[j]) break;
+      i++;
+      j++;
+    }
+    if (j === target.length) return i;
+  }
+  return 0;
+}
+
+/**
  * Quita el signo y, si se permite, un texto de moneda al principio o al final.
  * Un texto que no corresponde a la moneda del campo es un error.
  */
@@ -102,23 +129,18 @@ function stripSignAndCurrency(
       rest = rest.slice(1).trim();
     }
   };
+
   takeSign();
-  if (/^\d/.test(rest) === false && !rest.startsWith(".") && !rest.startsWith(",")) {
-    // Hay texto antes del número: tiene que ser un texto de moneda válido.
-    // Un punto o coma cuenta como parte del texto solo si no le sigue un dígito ("Bs. 36").
-    const prefix = /^(?:[^\d.,-]|[.,](?=\D))+/.exec(rest)?.[0] ?? "";
-    const candidate = normalizeAffix(prefix);
-    if (candidate === "" || !currencyTexts.includes(candidate)) return null;
-    rest = rest.slice(prefix.length).trim();
+  const prefixLength = affixLength(rest, currencyTexts, false);
+  if (prefixLength > 0) {
+    rest = rest.slice(prefixLength).trim();
     takeSign();
-  } else if (/\D$/.test(rest)) {
-    // Hay texto después del número.
-    const suffix = /[^\d]*$/.exec(rest)?.[0] ?? "";
-    const candidate = normalizeAffix(suffix);
-    if (candidate !== "" && !currencyTexts.includes(candidate)) return null;
-    rest = rest.slice(0, rest.length - suffix.length).trim();
+  } else {
+    const suffixLength = affixLength(rest, currencyTexts, true);
+    if (suffixLength > 0) rest = rest.slice(0, rest.length - suffixLength).trim();
   }
-  if (rest === "") return null;
+  // Lo que queda tiene que ser solo el número: cualquier otro texto es un error.
+  if (!/^[\d.,]/.test(rest) || !/\d$/.test(rest)) return null;
   return { negative, body: rest };
 }
 

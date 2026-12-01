@@ -183,3 +183,33 @@ describe("regresiones de la revisión de Codex (PR #15)", () => {
     expect(parseMoney(formatMoney(original, "es-VE"), "USD", "es-VE")).toEqual(original);
   });
 });
+
+describe("símbolo pegado al número (regresión de la 2.ª revisión de Codex, PR #15)", () => {
+  it.each([
+    ["Bs.50", "VES", "en-US", 5000],
+    ["Bs. 50", "VES", "en-US", 5000],
+    ["Bs.50,00", "VES", "es-VE", 5000],
+    ["Bs. 50,00", "VES", "es-VE", 5000],
+    ["Bs.1.234,50", "VES", "es-VE", 123450],
+    ["Bs.S.50", "VES", "es-VE", 5000],
+    ["Bs.S. 50", "VES", "es-VE", 5000],
+    ["S/.50", "PEN", "es-PE", 5000],
+    ["S/. 50", "PEN", "es-PE", 5000],
+    ["$.50", "USD", "en-US", 50],
+    ["50Bs.", "VES", "es-VE", 5000],
+    ["-Bs.50", "VES", "es-VE", -5000],
+  ] as const)("%j en %s (%s) = %s", (input, currency, locale, minor) => {
+    expect(parseMoney(input, currency, locale)).toEqual(money(minor, currency));
+  });
+
+  it("el símbolo pegado o separado da siempre el mismo monto", () => {
+    for (const [glued, spaced, currency, locale] of [
+      ["Bs.50", "Bs. 50", "VES", "es-VE"],
+      ["Bs.S.50", "Bs.S. 50", "VES", "es-VE"],
+      ["S/.50", "S/. 50", "PEN", "es-PE"],
+      ["US$50", "US$ 50", "USD", "es-VE"],
+    ] as const) {
+      expect(parseMoney(glued, currency, locale)).toEqual(parseMoney(spaced, currency, locale));
+    }
+  });
+});
