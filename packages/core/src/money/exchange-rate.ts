@@ -12,7 +12,34 @@ import { type Money, money } from "./money";
 /** Decimales que guarda una tasa: 1 USD = 245,12345678 VES. */
 export const RATE_SCALE = 8;
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2})?)?$/;
+const ISO_DATE_TIME =
+  /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-](\d{2}):(\d{2}))?)?$/;
+
+function daysInMonth(year: number, month: number): number {
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  return [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1] ?? 0;
+}
+
+/** Valida la fecha de verdad en el calendario: 2026-02-30 no existe. */
+function isValidIsoDate(text: string): boolean {
+  const match = ISO_DATE_TIME.exec(text);
+  if (!match) return false;
+  const [, y, mo, d, h = "0", mi = "0", sec = "0", offH = "0", offM = "0"] = match;
+  const year = Number(y);
+  const month = Number(mo);
+  const day = Number(d);
+  return (
+    month >= 1 &&
+    month <= 12 &&
+    day >= 1 &&
+    day <= daysInMonth(year, month) &&
+    Number(h) <= 23 &&
+    Number(mi) <= 59 &&
+    Number(sec) <= 59 &&
+    Number(offH) <= 14 &&
+    Number(offM) <= 59
+  );
+}
 
 /**
  * Tasa del día: cuánto vale 1 `from` en `to`. Se guarda en cada venta para que
@@ -52,7 +79,7 @@ export function exchangeRate(input: ExchangeRateInput): ExchangeRate {
   if (scaled <= 0n) {
     throw new MoneyError("INVALID_RATE", "La tasa debe ser mayor que cero");
   }
-  if (!ISO_DATE.test(input.effectiveAt) || Number.isNaN(Date.parse(input.effectiveAt))) {
+  if (!isValidIsoDate(input.effectiveAt)) {
     throw new MoneyError("INVALID_RATE", `Fecha de la tasa inválida: "${input.effectiveAt}"`);
   }
   return Object.freeze({

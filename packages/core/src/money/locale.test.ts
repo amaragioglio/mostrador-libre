@@ -103,3 +103,83 @@ describe("formatQuantityValue", () => {
     expect(formatQuantityValue(quantity(milli, "kg"), locale)).toBe(expected);
   });
 });
+
+describe("regresiones de la revisión de Codex (PR #15)", () => {
+  it("un separador inicial nunca multiplica el monto", () => {
+    expect(parseMoney(".50", "USD", "en-US")).toEqual(money(50, "USD"));
+    expect(parseMoney(",50", "ARS", "es-AR")).toEqual(money(50, "ARS"));
+    expect(parseMoney("$.50", "USD", "en-US")).toEqual(money(50, "USD"));
+    expect(() => parseMoney(".50", "ARS", "es-AR")).toThrow(
+      expect.objectContaining({ code: "INVALID_AMOUNT" }),
+    );
+    expect(parseQuantity(".750", "kg", "en-US")).toEqual(quantity(750, "kg"));
+    expect(() => parseQuantity(".750", "kg", "es-AR")).toThrow(
+      expect.objectContaining({ code: "INVALID_AMOUNT" }),
+    );
+  });
+
+  it("rechaza un texto de moneda que contradice la moneda del campo", () => {
+    expect(() => parseMoney("USD 10,00", "VES", "es-VE")).toThrow(
+      expect.objectContaining({ code: "INVALID_AMOUNT" }),
+    );
+    expect(() => parseMoney("10,00 €", "ARS", "es-AR")).toThrow(
+      expect.objectContaining({ code: "INVALID_AMOUNT" }),
+    );
+    expect(() => parseMoney("Bs. 10,00", "USD", "es-VE")).toThrow(
+      expect.objectContaining({ code: "INVALID_AMOUNT" }),
+    );
+    expect(parseMoney("VES 10,00", "VES", "es-VE")).toEqual(money(1000, "VES"));
+    expect(parseMoney("usd 10.00", "USD", "en-US")).toEqual(money(1000, "USD"));
+  });
+
+  it("lee símbolos locales de las monedas soportadas", () => {
+    expect(parseMoney("S/ 12.50", "PEN", "es-PE")).toEqual(money(1250, "PEN"));
+    expect(parseMoney("S/. 12.50", "PEN", "es-PE")).toEqual(money(1250, "PEN"));
+    expect(parseMoney("₡12,50", "CRC", "es-CR")).toEqual(money(1250, "CRC"));
+    expect(parseMoney("Bs.S. 36,50", "VES", "es-VE")).toEqual(money(3650, "VES"));
+    expect(parseMoney("R$ 12,50", "BRL", "pt-BR")).toEqual(money(1250, "BRL"));
+  });
+
+  it("una cantidad no acepta texto alrededor", () => {
+    expect(() => parseQuantity("0,750 kg", "kg", "es-AR")).toThrow(
+      expect.objectContaining({ code: "INVALID_AMOUNT" }),
+    );
+  });
+
+  const localeOf = {
+    ARS: "es-AR",
+    BOB: "es-BO",
+    BRL: "pt-BR",
+    CLP: "es-CL",
+    COP: "es-CO",
+    CRC: "es-CR",
+    DOP: "es-DO",
+    EUR: "es-ES",
+    GTQ: "es-GT",
+    HNL: "es-HN",
+    MXN: "es-MX",
+    NIO: "es-NI",
+    PAB: "es-PA",
+    PEN: "es-PE",
+    PYG: "es-PY",
+    USD: "en-US",
+    UYU: "es-UY",
+    VES: "es-VE",
+  } as const;
+
+  it.each(Object.entries(localeOf))(
+    "formato → lectura da el mismo monto: %s en %s",
+    (currency, locale) => {
+      const code = currency as keyof typeof localeOf;
+      for (const minor of [0, 5, 1250, -1250, 123456789]) {
+        const original = money(minor, code);
+        expect(parseMoney(formatMoney(original, locale), code, locale)).toEqual(original);
+      }
+    },
+  );
+
+  it("USD también se lee en el formato de Venezuela", () => {
+    const original = money(123456, "USD");
+    expect(parseMoney(formatMoney(original, "es-VE"), "USD", "es-VE")).toEqual(original);
+  });
+});

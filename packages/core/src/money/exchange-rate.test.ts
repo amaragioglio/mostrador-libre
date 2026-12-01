@@ -77,3 +77,33 @@ describe("convert", () => {
     );
   });
 });
+
+describe("fechas de la tasa (regresión de la revisión de Codex, PR #15)", () => {
+  const withDate = (effectiveAt: string) => () =>
+    exchangeRate({ from: "USD", to: "VES", rate: "36.5", effectiveAt });
+
+  it.each([
+    "2026-02-30",
+    "2026-02-29",
+    "2026-04-31",
+    "2026-00-10",
+    "2026-12-01T25:00",
+    "2026-12-01T10:60",
+  ])("rechaza %s", (date) => {
+    expect(withDate(date)).toThrow(expect.objectContaining({ code: "INVALID_RATE" }));
+  });
+
+  it.each([
+    "2028-02-29",
+    "2000-02-29",
+    "2026-12-31",
+    "2026-12-01T23:59:59.123Z",
+    "2026-12-01T09:00-04:00",
+  ])("acepta %s", (date) => {
+    expect(withDate(date)).not.toThrow();
+  });
+
+  it("1900 no es bisiesto", () => {
+    expect(withDate("1900-02-29")).toThrow(expect.objectContaining({ code: "INVALID_RATE" }));
+  });
+});

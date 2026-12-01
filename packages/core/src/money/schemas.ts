@@ -44,14 +44,26 @@ export const exchangeRateSchema = z
 
 /**
  * Convierte un número que llega de Excel a texto canónico sin aceptar
- * decimales de más: 12.5 → "12.5"; 12.345 con 2 decimales → error.
+ * decimales de más: 12.5 → "12.50"; 12.345 con 2 decimales → error.
+ *
+ * Un número de coma flotante solo tiene unos 15 dígitos exactos. Si el valor
+ * es tan grande que ya no distingue centavos (o milésimas) con margen, se
+ * rechaza y hay que enviarlo como texto, que se lee exacto.
  */
 function numberToCanonical(value: number, scale: number): string {
   if (!Number.isFinite(value)) {
     throw new MoneyError("INVALID_AMOUNT", `${value} no es un número válido`);
   }
+  // Se exigen 2 dígitos de margen por debajo de la unidad mínima.
+  if (Math.abs(value) * 10 ** (scale + 2) > Number.MAX_SAFE_INTEGER) {
+    throw new MoneyError(
+      "UNSAFE_INTEGER",
+      `${value} es demasiado grande para leerse exacto como número; envíalo como texto`,
+    );
+  }
   const fixed = value.toFixed(scale);
-  if (Math.abs(Number(fixed) - value) > 1e-9) {
+  const tolerance = Math.max(Number.EPSILON * Math.abs(value) * 4, 1e-12);
+  if (Math.abs(Number(fixed) - value) > tolerance) {
     throw new MoneyError("TOO_MANY_DECIMALS", `${value} tiene más de ${scale} decimales`);
   }
   return fixed;

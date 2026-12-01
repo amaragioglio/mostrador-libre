@@ -86,3 +86,21 @@ describe("exchangeRateSchema", () => {
     expect(result.success).toBe(false);
   });
 });
+
+describe("regresiones de la revisión de Codex (PR #15)", () => {
+  it("números de Excel demasiado grandes se rechazan; el texto se lee exacto", () => {
+    const usd = moneyInputSchema("USD", "en-US");
+    expect(usd.safeParse(90071992547409.9).success).toBe(false);
+    expect(usd.parse("90071992547409.9")).toEqual(money(9007199254740990, "USD"));
+
+    const kg = quantityInputSchema("kg", "en-US");
+    expect(kg.safeParse(8796093022208.03).success).toBe(false);
+    expect(kg.parse("8796093022208.03")).toEqual(quantity(8796093022208030, "kg"));
+  });
+
+  it("números grandes pero exactos de Excel siguen funcionando", () => {
+    const usd = moneyInputSchema("USD", "en-US");
+    expect(usd.parse(899999999.99)).toEqual(money(89999999999, "USD"));
+    expect(usd.parse(0.1 + 0.2)).toEqual(money(30, "USD"));
+  });
+});
