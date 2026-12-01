@@ -2,7 +2,7 @@
 name = "mostrador-libre"
 version = "0.1.0"
 description = "Punto de venta e inventario para el comercio de barrio"
-license = "MIT"
+license = "AGPL-3.0-or-later"
 edition = "2021"
 rust-version = "1.77.2"
 
