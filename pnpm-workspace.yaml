@@ -1,0 +1,8 @@
+packages:
+  - apps/*
+  - packages/*
+  - modules/*
+
+# Solo instala versiones publicadas hace al menos 7 días (en minutos).
+# Reduce el riesgo de instalar una versión maliciosa recién publicada.
+minimumReleaseAge: 10080
