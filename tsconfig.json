@@ -4,6 +4,7 @@
     { "path": "packages/core" },
     { "path": "packages/core/tsconfig.test.json" },
     { "path": "packages/db" },
-    { "path": "packages/ui" }
+    { "path": "packages/ui" },
+    { "path": "apps/app" }
   ]
 }
