@@ -1,0 +1,28 @@
+# Revisa dependencias desactualizadas o con vulnerabilidades una vez por semana.
+# Agrupa las actualizaciones menores para no llenar el repo de PRs.
+# Cargo (Rust) se agrega cuando exista apps/app/src-tauri (issue #2).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      menores:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: chore
+      include: scope
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      acciones:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
