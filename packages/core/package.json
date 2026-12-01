@@ -7,7 +7,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b tsconfig.json tsconfig.test.json"
   },
   "devDependencies": {
     "@types/node": "^24.19.2"
