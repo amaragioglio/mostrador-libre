@@ -1,3 +1,4 @@
 // Núcleo reutilizable: TypeScript puro, sin React ni base de datos.
 // Regla (ADR 0004): `core` no importa de `db`, `ui`, `apps` ni `modules`.
 export const CORE_PACKAGE_NAME = "@mostrador-libre/core";
+export * from "./money/index";
