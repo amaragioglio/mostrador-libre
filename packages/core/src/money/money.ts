@@ -1,4 +1,4 @@
-import { type CurrencyCode, assertCurrencyCode } from "./currency";
+import { assertCurrencyCode, type CurrencyCode } from "./currency";
 import { assertSafeInteger, divideRounded, toSafeInteger } from "./decimal";
 import { MoneyError } from "./errors";
 import { MILLI_PER_UNIT, type Quantity } from "./quantity";

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type CurrencyCode, SUPPORTED_CURRENCIES, minorUnits } from "./currency";
+import { type CurrencyCode, minorUnits, SUPPORTED_CURRENCIES } from "./currency";
 import { MoneyError } from "./errors";
 import { exchangeRate } from "./exchange-rate";
 import { parseMoney, parseQuantity } from "./locale";

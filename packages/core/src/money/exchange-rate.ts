@@ -1,4 +1,4 @@
-import { type CurrencyCode, assertCurrencyCode, minorUnits } from "./currency";
+import { assertCurrencyCode, type CurrencyCode, minorUnits } from "./currency";
 import {
   divideRounded,
   formatCanonicalDecimal,
