@@ -1,0 +1,31 @@
+# Dependencias y builds
+node_modules/
+dist/
+build/
+.turbo/
+coverage/
+target/
+apps/app/src-tauri/gen/
+
+# Entorno y secretos: nunca al repo
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+*.p12
+*.p8
+*.pem
+*.mobileprovision
+
+# Bases de datos locales
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+
+# Sistema y editores
+.DS_Store
+Thumbs.db
+.idea/
+*.log
