@@ -29,3 +29,5 @@ apps/app/src-tauri/gen/
 Thumbs.db
 .idea/
 *.log
+
+*.tsbuildinfo

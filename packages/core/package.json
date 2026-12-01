@@ -1,0 +1,15 @@
+{
+  "name": "@mostrador-libre/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -b tsconfig.json tsconfig.test.json"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2"
+  }
+}
