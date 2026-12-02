@@ -16,3 +16,6 @@ tauri-build = { version = "2.7.6", features = [] }
 
 [dependencies]
 tauri = { version = "2.12.7", features = [] }
+# Plugin oficial de SQL de Tauri, solo con SQLite. Misma versión menor que
+# `@tauri-apps/plugin-sql` en apps/app/package.json.
+tauri-plugin-sql = { version = "~2.6.0", features = ["sqlite"] }

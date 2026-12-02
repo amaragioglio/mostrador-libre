@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1796235667832,
+      "tag": "0000_esquema_base",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796242242709,
+      "tag": "0001_codigo_de_barras_unico",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796244776836,
+      "tag": "0002_precio_entero_seguro",
+      "breakpoints": true
+    }
+  ]
+}

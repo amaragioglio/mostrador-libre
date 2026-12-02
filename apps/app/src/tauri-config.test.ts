@@ -76,9 +76,9 @@ describe("capabilities", () => {
   });
 
   it("no otorga permisos que la app no usa", () => {
-    // Hoy la interfaz no llama a ninguna API nativa. Cada permiso nuevo
-    // se agrega aquí a propósito, con su issue (AGENTS.md: permisos mínimos).
-    const allowed: string[] = [];
+    // La interfaz solo abre, lee y escribe la base local (issue #5). Cada permiso
+    // nuevo se agrega aquí a propósito, con su issue (AGENTS.md: permisos mínimos).
+    const allowed = ["sql:allow-load", "sql:allow-select", "sql:allow-execute"];
     for (const capability of capabilities) {
       expect(capability.windows).toEqual(["main"]);
       expect(capability.permissions.filter((p) => !allowed.includes(p))).toEqual([]);

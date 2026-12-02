@@ -6,3 +6,9 @@ packages:
 # Solo instala versiones publicadas hace al menos 7 días (en minutos).
 # Reduce el riesgo de instalar una versión maliciosa recién publicada.
 minimumReleaseAge: 10080
+
+# Scripts de instalación: ninguno se ejecuta salvo que se apruebe aquí.
+# esbuild (lo usa drizzle-kit para leer el esquema) trae su binario como
+# dependencia opcional; su script solo lo verifica, así que no hace falta.
+allowBuilds:
+  esbuild: false
