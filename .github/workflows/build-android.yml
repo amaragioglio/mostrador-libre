@@ -112,7 +112,7 @@ jobs:
           mkdir -p artifacts/android
           "$tools/zipalign" -P 16 -f 4 "$unsigned_apk" "$signing_dir/aligned.apk"
           "$tools/apksigner" sign --ks "$signing_dir/test.jks" --ks-key-alias test \
-            --ks-pass "file:$signing_dir/password.txt" --key-pass "file:$signing_dir/password.txt" \
+            --ks-pass "file:$signing_dir/password.txt" \
             --out artifacts/android/mostrador-libre-android-prueba.apk "$signing_dir/aligned.apk"
           "$tools/zipalign" -c -P 16 4 artifacts/android/mostrador-libre-android-prueba.apk
           "$tools/apksigner" verify --verbose artifacts/android/mostrador-libre-android-prueba.apk
