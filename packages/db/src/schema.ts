@@ -1,4 +1,4 @@
-import { QUANTITY_UNITS } from "@mostrador-libre/core";
+import { QUANTITY_UNITS, SUPPORTED_CURRENCIES } from "@mostrador-libre/core";
 import { sql } from "drizzle-orm";
 import {
   type AnySQLiteColumn,
@@ -33,7 +33,15 @@ const timestamps = {
  */
 const col = (column: AnySQLiteColumn) => sql.identifier(column.name);
 
-const saleUnitList = sql.raw(QUANTITY_UNITS.map((unit) => `'${unit}'`).join(", "));
+const sqlList = (values: readonly string[]) =>
+  sql.raw(values.map((value) => `'${value}'`).join(", "));
+const saleUnitList = sqlList(QUANTITY_UNITS);
+/**
+ * Una moneda inválida en una sola fila haría fallar la lectura de toda la lista
+ * (`toProduct` valida con `core`). Sumar una moneda a `core` exige una migración
+ * que actualice este CHECK: drizzle-kit la genera.
+ */
+const currencyList = sqlList(SUPPORTED_CURRENCIES);
 
 export const settings = sqliteTable(
   "settings",
@@ -72,6 +80,7 @@ export const products = sqliteTable(
       sql`typeof(${col(table.priceMinor)}) = 'integer' and ${col(table.priceMinor)} >= 0`,
     ),
     check("products_sale_unit_is_known", sql`${col(table.saleUnit)} in (${saleUnitList})`),
+    check("products_currency_is_supported", sql`${col(table.currency)} in (${currencyList})`),
     check("products_active_is_boolean", sql`${col(table.active)} in (0, 1)`),
     check(
       "products_timestamps_are_integers",

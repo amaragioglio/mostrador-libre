@@ -1,4 +1,5 @@
 import { drizzle, type SqliteRemoteDatabase } from "drizzle-orm/sqlite-proxy";
+import { DuplicateColumnError, selectedColumnCount } from "./row-shape";
 import * as schema from "./schema";
 
 /** Una fila tal como la devuelve SQLite: columna → valor. */
@@ -33,7 +34,15 @@ export function createDatabase(driver: SqlDriver): Database {
       // Drizzle espera cada fila como lista de valores en el orden del SELECT
       // que él mismo escribió. Tauri y node:sqlite devuelven las columnas en
       // ese orden; Drizzle vuelve a ponerles nombre y tipo.
-      const rows = (await driver.select(query, params)).map((row) => Object.values(row));
+      const objects = await driver.select(query, params);
+      // Dos columnas con el mismo nombre (p. ej. `id` en un JOIN) quedan en una
+      // sola clave del objeto y correrían los valores de lugar: mejor fallar.
+      const expected = selectedColumnCount(query);
+      const first = objects[0];
+      if (first && expected !== undefined && Object.keys(first).length !== expected) {
+        throw new DuplicateColumnError(expected, Object.keys(first).length, query);
+      }
+      const rows = objects.map((row) => Object.values(row));
       if (method === "get") {
         // Sin filas, Drizzle espera `undefined` y devuelve `undefined`.
         return { rows: rows[0] as unknown[] };

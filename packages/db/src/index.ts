@@ -12,5 +12,6 @@ export {
   ProductNotFoundError,
   updateProduct,
 } from "./products";
+export { DuplicateColumnError } from "./row-shape";
 export * as schema from "./schema";
 export { getSetting, setSetting } from "./settings";

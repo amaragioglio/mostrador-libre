@@ -23,6 +23,12 @@ aplica las migraciones al abrir y anota cuáles ya corrió
   Los `CHECK (typeof(...) = 'integer')` lo exigen dentro de la misma base.
 - Nada se borra: los productos se desactivan (`deactivateProduct`).
 - Toda escritura pasa por un esquema Zod de `core` antes de llegar a SQLite.
+- **En un JOIN, alias explícitos para las columnas que se repiten** (`id`, `created_at`...):
+  `` sql<string>`${settings.id}`.as("setting_id") ``. El driver devuelve cada fila como
+  objeto y dos columnas con el mismo nombre quedan en una sola; `createDatabase` lo
+  detecta y lanza `DuplicateColumnError` en vez de correr los valores de lugar.
+- Las monedas válidas en la base son las de `SUPPORTED_CURRENCIES` de `core` (CHECK).
+  Si sumas una moneda a `core`, genera una migración: una prueba te lo recuerda.
 
 ## Agregar una migración
 

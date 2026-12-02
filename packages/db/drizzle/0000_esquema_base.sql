@@ -10,6 +10,7 @@ CREATE TABLE `products` (
 	`updated_at` integer NOT NULL,
 	CONSTRAINT "products_price_minor_is_cents" CHECK(typeof("price_minor") = 'integer' and "price_minor" >= 0),
 	CONSTRAINT "products_sale_unit_is_known" CHECK("sale_unit" in ('unit', 'kg', 'l')),
+	CONSTRAINT "products_currency_is_supported" CHECK("currency" in ('ARS', 'BOB', 'BRL', 'CLP', 'COP', 'CRC', 'DOP', 'EUR', 'GTQ', 'HNL', 'MXN', 'NIO', 'PAB', 'PEN', 'PYG', 'USD', 'UYU', 'VES')),
 	CONSTRAINT "products_active_is_boolean" CHECK("active" in (0, 1)),
 	CONSTRAINT "products_timestamps_are_integers" CHECK(typeof("created_at") = 'integer' and typeof("updated_at") = 'integer')
 );

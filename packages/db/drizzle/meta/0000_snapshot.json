@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "30260b64-1881-4b31-a74e-cee56c44dc43",
+  "id": "2ac0bae6-8546-4013-8f5b-f7cd619950d0",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "tables": {
     "products": {
@@ -92,6 +92,10 @@
         "products_sale_unit_is_known": {
           "name": "products_sale_unit_is_known",
           "value": "\"sale_unit\" in ('unit', 'kg', 'l')"
+        },
+        "products_currency_is_supported": {
+          "name": "products_currency_is_supported",
+          "value": "\"currency\" in ('ARS', 'BOB', 'BRL', 'CLP', 'COP', 'CRC', 'DOP', 'EUR', 'GTQ', 'HNL', 'MXN', 'NIO', 'PAB', 'PEN', 'PYG', 'USD', 'UYU', 'VES')"
         },
         "products_active_is_boolean": {
           "name": "products_active_is_boolean",

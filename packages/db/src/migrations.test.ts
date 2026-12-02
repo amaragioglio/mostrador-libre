@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { SUPPORTED_CURRENCIES } from "@mostrador-libre/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createTestDatabase, migrations, type TestDatabase } from "./sqlite.test-helper";
 
@@ -83,6 +84,21 @@ describe("migraciones", () => {
       insertProduct(t.sqlite, { price_minor: "'1250'" });
       expect(t.sqlite.prepare("SELECT typeof(price_minor) AS type FROM products").get()).toEqual({
         type: "integer",
+      });
+    });
+
+    it("moneda que core no soporta", () => {
+      for (const currency of ["'XYZ'", "'usd'", "''"]) {
+        expect(() => insertProduct(t.sqlite, { currency })).toThrow(/CHECK/);
+      }
+    });
+
+    it("acepta todas las monedas de core (si sumas una, genera la migración)", () => {
+      for (const [i, currency] of SUPPORTED_CURRENCIES.entries()) {
+        insertProduct(t.sqlite, { id: `'p${i}'`, currency: `'${currency}'` });
+      }
+      expect(t.sqlite.prepare("SELECT count(*) AS n FROM products").get()).toEqual({
+        n: SUPPORTED_CURRENCIES.length,
       });
     });
 
