@@ -74,4 +74,15 @@ export const es = {
   },
 } as const;
 
-export type Messages = typeof es;
+// `es` queda `as const` para que la base sea exacta, pero `Messages` ensancha
+// los textos a `string`: así una variante regional puede cambiar una frase sin
+// pelear con los literales (p. ej. `brand: "Mostrador Libre"` en un es-AR).
+type Stringify<T> = {
+  [K in keyof T]: T[K] extends string
+    ? string
+    : T[K] extends readonly (infer U)[]
+      ? readonly Stringify<U>[]
+      : Stringify<T[K]>;
+};
+
+export type Messages = Stringify<typeof es>;
