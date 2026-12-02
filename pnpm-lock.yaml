@@ -206,6 +206,9 @@ importers:
       '@mostrador-libre/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@mostrador-libre/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
       '@radix-ui/react-slot':
         specifier: ^1.5.0
         version: 1.5.0(@types/react@19.3.3)(react@19.3.1)
@@ -228,6 +231,12 @@ importers:
         specifier: ^3.7.1
         version: 3.7.1
     devDependencies:
+      '@babel/parser':
+        specifier: ^7.29.15
+        version: 7.29.15
+      '@babel/types':
+        specifier: ^7.29.15
+        version: 7.29.15
       '@tailwindcss/vite':
         specifier: ^4.3.5
         version: 4.3.5(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
@@ -279,7 +288,27 @@ importers:
         specifier: ^0.31.11
         version: 0.31.11
 
-  packages/ui: {}
+  packages/ui:
+    dependencies:
+      '@radix-ui/react-slot':
+        specifier: ^1.5.0
+        version: 1.5.0(@types/react@19.3.3)(react@19.3.1)
+      class-variance-authority:
+        specifier: ^0.7.1
+        version: 0.7.1
+      clsx:
+        specifier: ^2.1.1
+        version: 2.1.1
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      tailwind-merge:
+        specifier: ^3.7.1
+        version: 3.7.1
+    devDependencies:
+      '@types/react':
+        specifier: ^19.3.0
+        version: 19.3.3
 
 packages:
 
