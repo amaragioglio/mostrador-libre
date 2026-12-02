@@ -56,9 +56,35 @@ describe("detector de texto suelto", () => {
     ]);
   });
 
+  it("detecta texto literal dentro de una expresión como hijo", () => {
+    expect(findLooseText('<button>{"Empezar"}</button>')).toEqual([
+      'texto en expresión: "Empezar"',
+    ]);
+  });
+
+  it("detecta template literals en atributos de texto", () => {
+    expect(findLooseText("<input aria-label={`Guardar`} />")).toEqual([
+      'atributo aria-label: "Guardar"',
+    ]);
+  });
+
+  it("detecta props visibles de los componentes compartidos", () => {
+    expect(findLooseText('<Field label="Buscar" hint="Escribe el nombre" />')).toEqual([
+      'atributo label: "Buscar"',
+      'atributo hint: "Escribe el nombre"',
+    ]);
+    expect(findLooseText('<ProductCard name="Arroz" unit="por kg" />')).toEqual([
+      'atributo name: "Arroz"',
+      'atributo unit: "por kg"',
+    ]);
+  });
+
   it("ignora las traducciones, los atributos no textuales y las variables", () => {
     expect(findLooseText("<button>{t.start}</button>")).toEqual([]);
     expect(findLooseText('<input aria-label={t.theme} className="ml-field" />')).toEqual([]);
+    expect(
+      findLooseText('<span aria-hidden="true">{theme === "light" ? "☀" : "◐"}</span>'),
+    ).toEqual([]);
   });
 });
 
@@ -82,7 +108,9 @@ const i18nDir = import.meta.dirname;
 const srcDir = join(i18nDir, "..");
 const uiSrcDir = join(i18nDir, "..", "..", "..", "..", "packages", "ui", "src");
 
-// Atributos de JSX cuyo valor se muestra tal cual al usuario.
+// Atributos o props cuyo valor se muestra tal cual al usuario. Además de los
+// nativos (placeholder, title...), cubre las props visibles de los componentes
+// compartidos: Field (label, hint, error) y ProductCard (name, unit, code, price).
 const TEXT_ATTRIBUTES = new Set([
   "placeholder",
   "title",
@@ -90,6 +118,13 @@ const TEXT_ATTRIBUTES = new Set([
   "aria-label",
   "aria-description",
   "aria-placeholder",
+  "label",
+  "hint",
+  "error",
+  "name",
+  "unit",
+  "code",
+  "price",
 ]);
 
 const LETTER = /[A-Za-zÁÉÍÓÚÑÜáéíóúñü]/;
@@ -99,25 +134,32 @@ function findLooseText(source: string): string[] {
   const ast = parse(source, { sourceType: "module", plugins: ["jsx", "typescript"] });
   const found: string[] = [];
 
-  walk(ast, (node) => {
+  walk(ast, null, (node, parent) => {
     if (t.isJSXText(node)) {
       const text = node.value.trim();
       if (LETTER.test(text)) found.push(`texto: ${JSON.stringify(text)}`);
       return;
     }
     if (t.isJSXAttribute(node)) {
-      if (!t.isJSXIdentifier(node.name)) return;
-      if (!TEXT_ATTRIBUTES.has(node.name.name)) return;
+      const name = t.isJSXIdentifier(node.name) ? node.name.name : "";
       const value = node.value;
-      if (!value) return;
-      if (t.isStringLiteral(value)) {
+      if (value && t.isStringLiteral(value) && TEXT_ATTRIBUTES.has(name)) {
         if (LETTER.test(value.value)) {
-          found.push(`atributo ${node.name.name}: ${JSON.stringify(value.value)}`);
+          found.push(`atributo ${name}: ${JSON.stringify(value.value)}`);
         }
-      } else if (t.isJSXExpressionContainer(value) && t.isStringLiteral(value.expression)) {
-        if (LETTER.test(value.expression.value)) {
-          found.push(`atributo ${node.name.name}: ${JSON.stringify(value.expression.value)}`);
+      }
+      return;
+    }
+    if (t.isJSXExpressionContainer(node)) {
+      const text = literalText(node.expression);
+      if (text === null || !LETTER.test(text)) return;
+      if (parent && t.isJSXAttribute(parent)) {
+        const name = t.isJSXIdentifier(parent.name) ? parent.name.name : "";
+        if (TEXT_ATTRIBUTES.has(name)) {
+          found.push(`atributo ${name}: ${JSON.stringify(text)}`);
         }
+      } else {
+        found.push(`texto en expresión: ${JSON.stringify(text)}`);
       }
     }
   });
@@ -125,17 +167,30 @@ function findLooseText(source: string): string[] {
   return found;
 }
 
-function walk(node: Node, visit: (node: Node) => void): void {
-  visit(node);
+// Texto literal de una expresión si es una cadena o template literal; si no, null.
+function literalText(expression: Node): string | null {
+  if (t.isStringLiteral(expression)) return expression.value;
+  if (t.isTemplateLiteral(expression)) {
+    return expression.quasis.map((quasi) => quasi.value.cooked ?? quasi.value.raw).join("");
+  }
+  return null;
+}
+
+function walk(
+  node: Node,
+  parent: Node | null,
+  visit: (node: Node, parent: Node | null) => void,
+): void {
+  visit(node, parent);
   const keys = t.VISITOR_KEYS[node.type] ?? [];
   for (const key of keys) {
     const child = (node as unknown as Record<string, unknown>)[key];
     if (Array.isArray(child)) {
       for (const item of child) {
-        if (isNode(item)) walk(item, visit);
+        if (isNode(item)) walk(item, node, visit);
       }
     } else if (isNode(child)) {
-      walk(child, visit);
+      walk(child, node, visit);
     }
   }
 }
