@@ -13,8 +13,10 @@
   },
   "dependencies": {
     "@mostrador-libre/core": "workspace:*",
+    "@mostrador-libre/db": "workspace:*",
     "@mostrador-libre/ui": "workspace:*",
     "@radix-ui/react-slot": "^1.5.0",
+    "@tauri-apps/plugin-sql": "~2.6.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "react": "^19.3.1",

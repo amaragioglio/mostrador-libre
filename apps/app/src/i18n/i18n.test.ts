@@ -32,6 +32,7 @@ describe("base de traducciones", () => {
     // no compilaría (el issue: Empezá no es asignable al literal Empezar).
     const esAR: Messages = {
       showcase: { ...es.showcase, brand: "Mostrador Libre · Argentina" },
+      database: es.database,
     };
     expect(esAR.showcase.brand).toBe("Mostrador Libre · Argentina");
   });

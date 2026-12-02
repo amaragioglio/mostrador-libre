@@ -74,6 +74,11 @@ export const es = {
     footer: "Letra grande. Buen contraste. Espacio para tocar.",
     footerDetail: "Base visual para el comercio de barrio · Sin recursos externos",
   },
+  database: {
+    openErrorTitle: "No se pudo abrir la base de datos",
+    openErrorHelp:
+      "Cierra la app y vuelve a abrirla. Si el problema sigue, comparte este detalle con quien te da soporte:",
+  },
 } as const;
 
 // `es` queda `as const` para que la base sea exacta, pero `Messages` ensancha

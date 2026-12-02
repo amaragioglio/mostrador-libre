@@ -1,0 +1,54 @@
+# @mostrador-libre/db
+
+Esquema, migraciones y funciones de acceso de la base local (SQLite, ADR 0001).
+
+## Cómo está armado
+
+| Archivo | Qué hace |
+| --- | --- |
+| `src/schema.ts` | Tablas en Drizzle. Fuente de verdad del esquema. |
+| `drizzle/` | Migraciones SQL generadas desde el esquema. **No se editan a mano.** |
+| `src/client.ts` | `createDatabase(driver)`: conecta Drizzle con SQLite (Tauri o `node:sqlite`). |
+| `src/configure.ts` | `configureSqlite(driver)`: activa WAL y claves foráneas al abrir. |
+| `src/products.ts`, `src/settings.ts` | Funciones de acceso tipadas. Validan con los esquemas Zod de `core`. |
+| `src/id.ts` | `uuidv7()`: IDs de todas las tablas. |
+
+La app (`apps/app`) abre la base con el plugin oficial `sql` de Tauri. Ese plugin
+aplica las migraciones al abrir y anota cuáles ya corrió
+(`apps/app/src-tauri/src/lib.rs`).
+
+## Reglas
+
+- Dinero en centavos (`INTEGER`), cantidades en milésimas (`INTEGER`), nunca `REAL`.
+  Los `CHECK (typeof(...) = 'integer')` lo exigen dentro de la misma base. El precio
+  además tiene tope `Number.MAX_SAFE_INTEGER`: un entero mayor no se leería exacto.
+- Nada se borra: los productos se desactivan (`deactivateProduct`).
+- Toda escritura pasa por un esquema Zod de `core` antes de llegar a SQLite.
+- **En un JOIN, alias explícitos para las columnas que se repiten** (`id`, `created_at`...):
+  `` sql<string>`${settings.id}`.as("setting_id") ``. El driver devuelve cada fila como
+  objeto y dos columnas con el mismo nombre quedan en una sola; `createDatabase` lo
+  detecta y lanza `DuplicateColumnError` en vez de correr los valores de lugar.
+- Un código de barras pertenece a un solo producto **activo** (índice único parcial
+  `products_active_barcode_unique`). Los desactivados no cuentan. `createProduct` y
+  `updateProduct` lanzan `DuplicateBarcodeError` con el id del producto que ya lo tiene.
+- Las monedas válidas en la base son las de `SUPPORTED_CURRENCIES` de `core` (CHECK).
+  Si sumas una moneda a `core`, genera una migración: una prueba te lo recuerda.
+
+## Agregar una migración
+
+1. Cambia `src/schema.ts`.
+2. Genera el SQL: `pnpm --filter @mostrador-libre/db db:generate --name <que_cambia>`.
+3. Revisa el `.sql` nuevo en `drizzle/`.
+4. Súmalo en `migrations()` de `apps/app/src-tauri/src/lib.rs` con la versión siguiente.
+   Una prueba de `apps/app` falla si te olvidas.
+5. Cambiar un `CHECK` obliga a SQLite a reconstruir la tabla: drizzle-kit genera
+   `__new_<tabla>`, copia las filas y la renombra. El plugin corre cada migración en una
+   transacción, donde `PRAGMA foreign_keys` no tiene efecto. Cuando haya claves
+   foráneas, revisa que el `DROP TABLE` no choque con ellas.
+6. Nunca edites una migración ya publicada: el plugin guarda su checksum y la app
+   no abriría en las PCs donde ya corrió. Para corregir, crea otra migración.
+
+## Pruebas
+
+`pnpm test` corre las funciones de acceso contra SQLite real (`node:sqlite`, incluido
+en Node 24): en memoria, y en un archivo temporal para probar WAL.

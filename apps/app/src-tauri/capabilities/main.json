@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Ventana principal. Sin permisos: la interfaz todavía no usa ninguna API nativa. Cada permiso nuevo se agrega con su issue.",
+  "description": "Ventana principal. Solo accede a la base local (plugin sql: abrir, leer y escribir). Cada permiso nuevo se agrega con su issue.",
   "windows": ["main"],
-  "permissions": []
+  "permissions": ["sql:allow-load", "sql:allow-select", "sql:allow-execute"]
 }
