@@ -1,19 +1,19 @@
+import type { Locale } from "@mostrador-libre/ui";
+import { resolveLocale } from "@mostrador-libre/ui";
 import type { Messages } from "./es";
 import { es } from "./es";
 
-// Librería de i18n liviana y tipada, sin dependencias: un diccionario por idioma.
-// `es` es la base; las variantes regionales (es-AR, es-VE) se agregan aquí
-// cuando hagan falta y, mientras tanto, caen a la base en español.
-export type Locale = "es" | "es-AR" | "es-VE";
+// Textos de la app. La selección de idioma comparte el mecanismo de
+// packages/ui (`Locale`, `resolveLocale`), así una variante regional resuelve
+// igual en la app y en los componentes compartidos.
+export type { Locale };
 
 const locales: Partial<Record<Locale, Messages>> = {
   es,
 };
 
-// Devuelve los mensajes del locale pedido. Si aún no tiene traducción propia,
-// devuelve la base en español para nunca dejar la app sin textos.
 export function getMessages(locale: Locale): Messages {
-  return locales[locale] ?? es;
+  return resolveLocale(locales, es, locale);
 }
 
 // Locale por defecto mientras no exista una preferencia del usuario.

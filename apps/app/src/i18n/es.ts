@@ -1,4 +1,6 @@
 // Todos los textos de la pantalla de muestra viven aquí.
+import type { Stringify } from "@mostrador-libre/ui";
+
 export const es = {
   showcase: {
     brand: "Mostrador Libre",
@@ -75,14 +77,6 @@ export const es = {
 } as const;
 
 // `es` queda `as const` para que la base sea exacta, pero `Messages` ensancha
-// los textos a `string`: así una variante regional puede cambiar una frase sin
-// pelear con los literales (p. ej. `brand: "Mostrador Libre"` en un es-AR).
-type Stringify<T> = {
-  [K in keyof T]: T[K] extends string
-    ? string
-    : T[K] extends readonly (infer U)[]
-      ? readonly Stringify<U>[]
-      : Stringify<T[K]>;
-};
-
+// los textos a `string` (con `Stringify`, el mecanismo compartido): así una
+// variante regional puede cambiar una frase sin pelear con los literales.
 export type Messages = Stringify<typeof es>;

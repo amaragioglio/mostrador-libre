@@ -1,4 +1,4 @@
-import { es } from "../i18n/es";
+import { messages } from "../i18n";
 import { updateNumericInput } from "../numeric-input";
 import { Button } from "./button";
 
@@ -15,7 +15,7 @@ export function NumericKeypad({
   onValueChange,
   disabled = false,
 }: NumericKeypadProps) {
-  const t = es.keypad;
+  const t = messages.keypad;
   return (
     <fieldset aria-label={label} className="ml-keypad">
       <div className="ml-keypad-actions">

@@ -1,3 +1,5 @@
+import type { Stringify } from "./locale";
+
 export const es = {
   keypad: {
     clear: "Borrar todo",
@@ -6,3 +8,5 @@ export const es = {
     separator: ",",
   },
 } as const;
+
+export type Messages = Stringify<typeof es>;
