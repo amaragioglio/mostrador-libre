@@ -5,7 +5,8 @@ build/
 .turbo/
 coverage/
 target/
-apps/app/src-tauri/gen/
+apps/app/src-tauri/gen/*
+!apps/app/src-tauri/gen/android/
 
 # Entorno y secretos: nunca al repo
 .env

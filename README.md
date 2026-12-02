@@ -36,6 +36,31 @@ Para trabajar solo la interfaz en el navegador (sin Rust): `pnpm --filter app de
 
 **Comandos de calidad** (desde la raíz): `pnpm format`, `pnpm lint`, `pnpm typecheck`, `pnpm test`.
 
+### Instalar el APK de prueba en un teléfono Android
+
+Requiere **Android 7 o posterior** y un teléfono ARM de 32 o 64 bits. Es una
+versión de desarrollo para probar la app, todavía en construcción.
+
+1. Abre [Actions → Build Android](https://github.com/amaragioglio/mostrador-libre/actions/workflows/build-android.yml)
+   y elige una ejecución verde del commit o PR que quieres probar. Se ejecuta en
+   cada PR, al subir a `main` y manualmente con **Run workflow**.
+2. Con tu sesión de GitHub iniciada, descarga el artefacto
+   **mostrador-libre-android-prueba** (se conserva durante 14 días).
+3. Descomprime el ZIP y copia `mostrador-libre-android-prueba.apk` al teléfono.
+4. Abre el APK desde Archivos. Si Android lo pide, permite **Instalar apps
+   desconocidas** para esa aplicación de archivos. Confirma la instalación y abre
+   **Mostrador Libre**. Después puedes quitar ese permiso.
+5. Activa el modo avión y comprueba que la pantalla inicial abre sin conexión.
+
+Cada ejecución genera una **llave de prueba distinta**, verifica la firma del APK
+y elimina la llave. No usa secretos ni publica llaves en los artefactos. Android
+no permite actualizar una instalación firmada con otra llave: para probar un APK
+de otra ejecución, desinstala primero la versión anterior. **Desinstalar borra los
+datos locales**; usa estos APKs solo con datos de prueba.
+
+La firma de producción se configurará más adelante con GitHub Secrets. Estos APKs
+no están destinados a Google Play ni a registrar ventas reales.
+
 ### Documentación
 - Reglas del proyecto: [AGENTS.md](AGENTS.md)
 - Decisiones de arquitectura: [docs/adr](docs/adr)
