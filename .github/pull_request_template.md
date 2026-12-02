@@ -2,7 +2,9 @@
 <!-- En español sencillo: qué hace este PR. -->
 
 ## Por qué
-<!-- Qué problema resuelve. Enlaza el issue: Cierra #N -->
+<!-- Qué problema resuelve. -->
+
+Closes #N <!-- En inglés: GitHub solo cierra el issue solo con "Closes", "Fixes" o "Resolves". -->
 
 ## Cómo probarlo
 <!-- Pasos para que el dueño del repo lo pruebe en su PC o celular. -->
