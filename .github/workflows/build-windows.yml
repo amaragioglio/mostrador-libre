@@ -61,9 +61,16 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             apps/app/src-tauri/target/
+            !apps/app/src-tauri/target/release/bundle/
           key: rust-windows-${{ steps.rust.outputs.version }}-${{ hashFiles('apps/app/src-tauri/Cargo.lock') }}
           restore-keys: |
             rust-windows-${{ steps.rust.outputs.version }}-
+
+      # Nunca publicar un instalador de una corrida anterior: se borra la salida
+      # del empaquetado aunque la caché la haya restaurado.
+      - name: Limpiar instaladores anteriores
+        shell: bash
+        run: rm -rf apps/app/src-tauri/target/release/bundle
 
       - name: Instalar dependencias (exactas del lockfile)
         run: pnpm install --frozen-lockfile
