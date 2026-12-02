@@ -12,5 +12,10 @@ export default defineConfig({
       // La app trae su propia configuración (alias `@/`, JSX) en apps/app/vitest.config.ts.
       "apps/app",
     ],
+    coverage: {
+      provider: "v8",
+      include: ["packages/*/src/**/*.ts"],
+      exclude: ["**/*.test.ts", "**/index.ts"],
+    },
   },
 });
