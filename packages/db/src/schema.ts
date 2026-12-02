@@ -3,10 +3,10 @@ import { sql } from "drizzle-orm";
 import {
   type AnySQLiteColumn,
   check,
-  index,
   integer,
   sqliteTable,
   text,
+  uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
 /*
@@ -74,7 +74,14 @@ export const products = sqliteTable(
     ...timestamps,
   },
   (table) => [
-    index("products_barcode_idx").on(table.barcode),
+    /*
+     * Un código de barras identifica a un solo producto activo (decisión de producto,
+     * PR #24). Los desactivados no cuentan: se puede reemplazar un producto dado de
+     * baja por otro con el mismo código. También sirve de índice para la venta con lector.
+     */
+    uniqueIndex("products_active_barcode_unique")
+      .on(table.barcode)
+      .where(sql`${col(table.active)} = 1 and ${col(table.barcode)} is not null`),
     check(
       "products_price_minor_is_cents",
       sql`typeof(${col(table.priceMinor)}) = 'integer' and ${col(table.priceMinor)} >= 0`,

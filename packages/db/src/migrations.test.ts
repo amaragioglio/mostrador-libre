@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import { SUPPORTED_CURRENCIES } from "@mostrador-libre/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createTestDatabase, migrations, type TestDatabase } from "./sqlite.test-helper";
@@ -121,6 +121,57 @@ describe("migraciones", () => {
         );
       insert("s1");
       expect(() => insert("s2")).toThrow(/UNIQUE/);
+    });
+  });
+
+  describe("código de barras único entre productos activos (migración 0001)", () => {
+    const withBarcode = (id: string, barcode: string, active = "1") =>
+      insertProduct(t.sqlite, { id: `'${id}'`, barcode: `'${barcode}'`, active });
+
+    it("dos productos activos con el mismo código: la base lo rechaza", () => {
+      withBarcode("p1", "7790070012345");
+      expect(() => withBarcode("p2", "7790070012345")).toThrow(
+        /UNIQUE constraint failed: products\.barcode/,
+      );
+    });
+
+    it("uno activo y uno desactivado con el mismo código: se permite", () => {
+      withBarcode("p1", "7790070012345", "0");
+      withBarcode("p2", "7790070012345");
+      withBarcode("p3", "7790070012345", "0");
+      expect(t.sqlite.prepare("SELECT count(*) AS n FROM products").get()).toEqual({ n: 3 });
+    });
+
+    it("reactivar un producto cuyo código ya usa otro activo: la base lo rechaza", () => {
+      withBarcode("p1", "7790070012345", "0");
+      withBarcode("p2", "7790070012345");
+      expect(() => t.sqlite.exec("UPDATE products SET active = 1 WHERE id = 'p1'")).toThrow(
+        /UNIQUE/,
+      );
+    });
+
+    it("muchos productos sin código: se permite", () => {
+      insertProduct(t.sqlite, { id: "'p1'" });
+      insertProduct(t.sqlite, { id: "'p2'" });
+      expect(t.sqlite.prepare("SELECT count(*) AS n FROM products").get()).toEqual({ n: 2 });
+    });
+
+    it("la migración aplica sobre una base con la versión 1 y datos", () => {
+      const sqlite = new DatabaseSync(":memory:");
+      try {
+        const [first, second] = migrations();
+        sqlite.exec(first?.sql ?? "");
+        insertProduct(sqlite, { barcode: "'7790070012345'" });
+        sqlite.exec(second?.sql ?? "");
+        const indexes = sqlite
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'products'")
+          .all()
+          .map((row) => row.name);
+        expect(indexes).toContain("products_active_barcode_unique");
+        expect(indexes).not.toContain("products_barcode_idx");
+      } finally {
+        sqlite.close();
+      }
     });
   });
 });

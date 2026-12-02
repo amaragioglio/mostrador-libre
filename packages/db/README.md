@@ -27,6 +27,9 @@ aplica las migraciones al abrir y anota cuáles ya corrió
   `` sql<string>`${settings.id}`.as("setting_id") ``. El driver devuelve cada fila como
   objeto y dos columnas con el mismo nombre quedan en una sola; `createDatabase` lo
   detecta y lanza `DuplicateColumnError` en vez de correr los valores de lugar.
+- Un código de barras pertenece a un solo producto **activo** (índice único parcial
+  `products_active_barcode_unique`). Los desactivados no cuentan. `createProduct` y
+  `updateProduct` lanzan `DuplicateBarcodeError` con el id del producto que ya lo tiene.
 - Las monedas válidas en la base son las de `SUPPORTED_CURRENCIES` de `core` (CHECK).
   Si sumas una moneda a `core`, genera una migración: una prueba te lo recuerda.
 

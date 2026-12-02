@@ -1,7 +1,9 @@
 import { money } from "@mostrador-libre/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createDatabase } from "./client";
 import {
   createProduct,
+  DuplicateBarcodeError,
   deactivateProduct,
   findActiveProductByBarcode,
   getProduct,
@@ -105,6 +107,90 @@ describe("findActiveProductByBarcode", () => {
 
     const replacement = await createProduct(t.db, { ...rice, name: "Arroz nuevo" }, later);
     expect(await findActiveProductByBarcode(t.db, rice.barcode)).toEqual(replacement);
+  });
+});
+
+describe("código de barras único entre productos activos", () => {
+  it("createProduct falla con un error claro si otro activo ya tiene el código", async () => {
+    const existing = await createProduct(t.db, rice, created);
+
+    const error = await createProduct(t.db, { ...rice, name: "Arroz otro" }, later).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(DuplicateBarcodeError);
+    expect(error).toMatchObject({
+      barcode: rice.barcode,
+      existingProductId: existing.id,
+      message: `Ya hay un producto activo con el código de barras ${rice.barcode}`,
+    });
+    expect(await listActiveProducts(t.db)).toEqual([existing]);
+  });
+
+  it("compara el código ya sin espacios al borde", async () => {
+    await createProduct(t.db, rice, created);
+    await expect(
+      createProduct(t.db, { ...rice, barcode: ` ${rice.barcode} ` }, later),
+    ).rejects.toThrow(DuplicateBarcodeError);
+  });
+
+  it("permite un activo y uno desactivado con el mismo código", async () => {
+    const old = await createProduct(t.db, rice, created);
+    await deactivateProduct(t.db, old.id, later);
+    const replacement = await createProduct(t.db, { ...rice, name: "Arroz nuevo" }, later);
+
+    expect(replacement.barcode).toBe(rice.barcode);
+    expect(await getProduct(t.db, old.id)).toMatchObject({ barcode: rice.barcode, active: false });
+  });
+
+  it("permite varios productos sin código", async () => {
+    await createProduct(t.db, tomato, created);
+    await createProduct(t.db, { ...tomato, name: "Cebolla" }, created);
+    expect(await listActiveProducts(t.db)).toHaveLength(2);
+  });
+
+  it("updateProduct falla con un error claro si pone el código de otro activo", async () => {
+    const existing = await createProduct(t.db, rice, created);
+    const product = await createProduct(t.db, tomato, created);
+
+    await expect(
+      updateProduct(t.db, product.id, { barcode: rice.barcode }, later),
+    ).rejects.toMatchObject({ name: "DuplicateBarcodeError", existingProductId: existing.id });
+    expect(await getProduct(t.db, product.id)).toEqual(product);
+  });
+
+  it("updateProduct deja guardar el producto con su propio código", async () => {
+    const product = await createProduct(t.db, rice, created);
+    const updated = await updateProduct(
+      t.db,
+      product.id,
+      { name: "Arroz largo fino", barcode: rice.barcode },
+      later,
+    );
+    expect(updated.name).toBe("Arroz largo fino");
+  });
+
+  it("si la base rechaza el código (escritura en el medio), da el mismo error", async () => {
+    // El plugin de Tauri rechaza con el mensaje de sqlx como texto, no como Error.
+    const db = createDatabase({
+      select: t.driver.select,
+      async execute(query, bindValues) {
+        if (query.startsWith("insert into")) {
+          throw "error returned from database: (code: 2067) UNIQUE constraint failed: products.barcode";
+        }
+        return t.driver.execute(query, bindValues);
+      },
+    });
+    await expect(createProduct(db, rice, created)).rejects.toThrow(DuplicateBarcodeError);
+  });
+
+  it("otros errores de la base no se disfrazan de código repetido", async () => {
+    const db = createDatabase({
+      select: t.driver.select,
+      async execute() {
+        throw new Error("database is locked");
+      },
+    });
+    await expect(createProduct(db, rice, created)).rejects.not.toThrow(DuplicateBarcodeError);
   });
 });
 

@@ -5,6 +5,7 @@ export { configureSqlite, DatabaseSetupError } from "./configure";
 export { uuidv7 } from "./id";
 export {
   createProduct,
+  DuplicateBarcodeError,
   deactivateProduct,
   findActiveProductByBarcode,
   getProduct,

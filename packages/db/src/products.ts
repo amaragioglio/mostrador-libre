@@ -7,7 +7,7 @@ import {
   productInputSchema,
   quantityUnitSchema,
 } from "@mostrador-libre/core";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, ne } from "drizzle-orm";
 import type { Database } from "./client";
 import { uuidv7 } from "./id";
 import { products } from "./schema";
@@ -18,6 +18,64 @@ export class ProductNotFoundError extends Error {
   override name = "ProductNotFoundError";
   constructor(readonly productId: string) {
     super(`No existe el producto ${productId}`);
+  }
+}
+
+/** Otro producto activo ya usa ese código de barras (índice único parcial). */
+export class DuplicateBarcodeError extends Error {
+  override name = "DuplicateBarcodeError";
+  constructor(
+    readonly barcode: string,
+    /** El producto activo que ya tiene el código, si se pudo saber cuál es. */
+    readonly existingProductId?: string,
+  ) {
+    super(`Ya hay un producto activo con el código de barras ${barcode}`);
+  }
+}
+
+/** Así informa SQLite un choque con `products_active_barcode_unique` (por columnas, no por nombre). */
+const BARCODE_CONFLICT = "UNIQUE constraint failed: products.barcode";
+
+/** Drizzle envuelve el error del driver; el plugin de Tauri lo entrega como texto. */
+function isBarcodeConflict(error: unknown): boolean {
+  for (let current = error; current !== undefined && current !== null; ) {
+    const message = current instanceof Error ? current.message : String(current);
+    if (message.includes(BARCODE_CONFLICT)) return true;
+    current = current instanceof Error ? current.cause : undefined;
+  }
+  return false;
+}
+
+/**
+ * Revisa antes de escribir para dar un error con el producto que ya tiene el código.
+ * Si igual choca (otra escritura en el medio), el índice lo frena y se traduce al mismo error.
+ */
+async function assertBarcodeAvailable(
+  db: Database,
+  barcode: string | null,
+  exceptId?: string,
+): Promise<void> {
+  if (barcode === null) return;
+  const owner = await db
+    .select({ id: products.id })
+    .from(products)
+    .where(
+      and(
+        eq(products.barcode, barcode),
+        eq(products.active, true),
+        exceptId === undefined ? undefined : ne(products.id, exceptId),
+      ),
+    )
+    .get();
+  if (owner) throw new DuplicateBarcodeError(barcode, owner.id);
+}
+
+async function writeWithBarcode(barcode: string | null, write: () => Promise<unknown>) {
+  try {
+    await write();
+  } catch (error) {
+    if (barcode !== null && isBarcodeConflict(error)) throw new DuplicateBarcodeError(barcode);
+    throw error;
   }
 }
 
@@ -46,7 +104,10 @@ async function getExistingProduct(db: Database, id: string): Promise<Product> {
   return product;
 }
 
-/** Crea un producto activo. Valida con `productInputSchema` antes de escribir. */
+/**
+ * Crea un producto activo. Valida con `productInputSchema` antes de escribir.
+ * Lanza `DuplicateBarcodeError` si otro producto activo ya tiene ese código.
+ */
 export async function createProduct(
   db: Database,
   input: ProductInput,
@@ -54,17 +115,20 @@ export async function createProduct(
 ): Promise<Product> {
   const valid = productInputSchema.parse(input);
   const id = uuidv7(now.getTime());
-  await db.insert(products).values({
-    id,
-    name: valid.name,
-    barcode: valid.barcode,
-    saleUnit: valid.saleUnit,
-    priceMinor: valid.price.minor,
-    currency: valid.price.currency,
-    active: true,
-    createdAt: now,
-    updatedAt: now,
-  });
+  await assertBarcodeAvailable(db, valid.barcode);
+  await writeWithBarcode(valid.barcode, () =>
+    db.insert(products).values({
+      id,
+      name: valid.name,
+      barcode: valid.barcode,
+      saleUnit: valid.saleUnit,
+      priceMinor: valid.price.minor,
+      currency: valid.price.currency,
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    }),
+  );
   return getExistingProduct(db, id);
 }
 
@@ -77,7 +141,6 @@ export async function findActiveProductByBarcode(
     .select()
     .from(products)
     .where(and(eq(products.barcode, barcode.trim()), eq(products.active, true)))
-    .orderBy(asc(products.createdAt))
     .get();
   return row && toProduct(row);
 }
@@ -92,7 +155,10 @@ export async function listActiveProducts(db: Database): Promise<Product[]> {
   return rows.map(toProduct);
 }
 
-/** Cambia solo los campos enviados. Valida con `productChangesSchema`. */
+/**
+ * Cambia solo los campos enviados. Valida con `productChangesSchema`.
+ * Lanza `DuplicateBarcodeError` si el producto es activo y otro activo ya tiene el código nuevo.
+ */
 export async function updateProduct(
   db: Database,
   id: string,
@@ -100,20 +166,24 @@ export async function updateProduct(
   now: Date = new Date(),
 ): Promise<Product> {
   const valid = productChangesSchema.parse(changes);
-  await getExistingProduct(db, id);
-  await db
-    .update(products)
-    .set({
-      ...(valid.name !== undefined && { name: valid.name }),
-      ...(valid.barcode !== undefined && { barcode: valid.barcode }),
-      ...(valid.saleUnit !== undefined && { saleUnit: valid.saleUnit }),
-      ...(valid.price !== undefined && {
-        priceMinor: valid.price.minor,
-        currency: valid.price.currency,
-      }),
-      updatedAt: now,
-    })
-    .where(eq(products.id, id));
+  const current = await getExistingProduct(db, id);
+  const barcode = valid.barcode !== undefined && current.active ? valid.barcode : null;
+  await assertBarcodeAvailable(db, barcode, id);
+  await writeWithBarcode(barcode, () =>
+    db
+      .update(products)
+      .set({
+        ...(valid.name !== undefined && { name: valid.name }),
+        ...(valid.barcode !== undefined && { barcode: valid.barcode }),
+        ...(valid.saleUnit !== undefined && { saleUnit: valid.saleUnit }),
+        ...(valid.price !== undefined && {
+          priceMinor: valid.price.minor,
+          currency: valid.price.currency,
+        }),
+        updatedAt: now,
+      })
+      .where(eq(products.id, id)),
+  );
   return getExistingProduct(db, id);
 }
 

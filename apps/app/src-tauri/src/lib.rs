@@ -12,12 +12,20 @@ const DATABASE_URL: &str = "sqlite:mostrador-libre.db";
 /// y sumarla aquí con la versión siguiente. Nunca editar una ya publicada:
 /// el plugin guarda su checksum y la app no abriría.
 fn migrations() -> Vec<Migration> {
-    vec![Migration {
-        version: 1,
-        description: "esquema_base",
-        sql: include_str!("../../../../packages/db/drizzle/0000_esquema_base.sql"),
-        kind: MigrationKind::Up,
-    }]
+    vec![
+        Migration {
+            version: 1,
+            description: "esquema_base",
+            sql: include_str!("../../../../packages/db/drizzle/0000_esquema_base.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 2,
+            description: "codigo_de_barras_unico",
+            sql: include_str!("../../../../packages/db/drizzle/0001_codigo_de_barras_unico.sql"),
+            kind: MigrationKind::Up,
+        },
+    ]
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
