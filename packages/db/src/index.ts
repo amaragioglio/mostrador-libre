@@ -1,2 +1,16 @@
-// Esquema Drizzle, migraciones y acceso a datos. Se completa en issues siguientes.
-export {};
+// Esquema Drizzle, migraciones y acceso a datos de la base local (SQLite).
+// Las migraciones SQL viven en `drizzle/` y la app las aplica al arrancar.
+export { createDatabase, type Database, type SqlDriver, type SqlRow } from "./client";
+export { configureSqlite, DatabaseSetupError } from "./configure";
+export { uuidv7 } from "./id";
+export {
+  createProduct,
+  deactivateProduct,
+  findActiveProductByBarcode,
+  getProduct,
+  listActiveProducts,
+  ProductNotFoundError,
+  updateProduct,
+} from "./products";
+export * as schema from "./schema";
+export { getSetting, setSetting } from "./settings";

@@ -1,0 +1,81 @@
+import { QUANTITY_UNITS } from "@mostrador-libre/core";
+import { sql } from "drizzle-orm";
+import {
+  type AnySQLiteColumn,
+  check,
+  index,
+  integer,
+  sqliteTable,
+  text,
+} from "drizzle-orm/sqlite-core";
+
+/*
+ * Esquema de la base local (ADR 0001). Reglas de AGENTS.md que se ven aquí:
+ * - IDs UUID v7 como texto.
+ * - Dinero en centavos enteros y nunca `REAL`. SQLite acepta cualquier tipo en
+ *   cualquier columna, así que un CHECK con `typeof(...) = 'integer'` impide
+ *   que entre un 12.5 o un 'abc' aunque alguien se salte la validación.
+ * - Fechas en milisegundos desde 1970 (UTC), también enteros.
+ * - Nada se borra: los productos se desactivan con `active = 0`.
+ *
+ * Después de cambiar este archivo: `pnpm --filter @mostrador-libre/db db:generate`
+ * y sumar la migración nueva en apps/app/src-tauri/src/lib.rs.
+ */
+
+const timestamps = {
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+};
+
+/**
+ * Nombre de columna sin el de la tabla, para los CHECK: si una migración futura
+ * reconstruye la tabla con otro nombre, `"products"."price_minor"` dejaría de valer.
+ */
+const col = (column: AnySQLiteColumn) => sql.identifier(column.name);
+
+const saleUnitList = sql.raw(QUANTITY_UNITS.map((unit) => `'${unit}'`).join(", "));
+
+export const settings = sqliteTable(
+  "settings",
+  {
+    id: text("id").primaryKey(),
+    key: text("key").notNull().unique(),
+    value: text("value").notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    check(
+      "settings_timestamps_are_integers",
+      sql`typeof(${col(table.createdAt)}) = 'integer' and typeof(${col(table.updatedAt)}) = 'integer'`,
+    ),
+  ],
+);
+
+export const products = sqliteTable(
+  "products",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    barcode: text("barcode"),
+    /** Unidad en que se vende y a la que corresponde el precio: `unit`, `kg` o `l`. */
+    saleUnit: text("sale_unit", { enum: QUANTITY_UNITS }).notNull(),
+    /** Precio por unidad de venta, en la unidad mínima de `currency` (centavos). */
+    priceMinor: integer("price_minor").notNull(),
+    currency: text("currency").notNull(),
+    active: integer("active", { mode: "boolean" }).notNull().default(true),
+    ...timestamps,
+  },
+  (table) => [
+    index("products_barcode_idx").on(table.barcode),
+    check(
+      "products_price_minor_is_cents",
+      sql`typeof(${col(table.priceMinor)}) = 'integer' and ${col(table.priceMinor)} >= 0`,
+    ),
+    check("products_sale_unit_is_known", sql`${col(table.saleUnit)} in (${saleUnitList})`),
+    check("products_active_is_boolean", sql`${col(table.active)} in (0, 1)`),
+    check(
+      "products_timestamps_are_integers",
+      sql`typeof(${col(table.createdAt)}) = 'integer' and typeof(${col(table.updatedAt)}) = 'integer'`,
+    ),
+  ],
+);

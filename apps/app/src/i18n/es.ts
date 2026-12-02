@@ -7,6 +7,11 @@ export const es = {
     start: "Empezar",
     coreStatus: "Núcleo conectado:",
   },
+  database: {
+    openErrorTitle: "No se pudo abrir la base de datos",
+    openErrorHelp:
+      "Cierra la app y vuelve a abrirla. Si el problema sigue, comparte este detalle con quien te da soporte:",
+  },
 } as const;
 
 export type Messages = typeof es;

@@ -1,10 +1,23 @@
 {
   "files": [],
   "references": [
-    { "path": "packages/core" },
-    { "path": "packages/core/tsconfig.test.json" },
-    { "path": "packages/db" },
-    { "path": "packages/ui" },
-    { "path": "apps/app" }
+    {
+      "path": "packages/core"
+    },
+    {
+      "path": "packages/core/tsconfig.test.json"
+    },
+    {
+      "path": "packages/db"
+    },
+    {
+      "path": "packages/db/tsconfig.test.json"
+    },
+    {
+      "path": "packages/ui"
+    },
+    {
+      "path": "apps/app"
+    }
   ]
 }
