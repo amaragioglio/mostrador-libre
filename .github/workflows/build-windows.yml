@@ -6,13 +6,11 @@ name: Build Windows
 on:
   push:
     branches: [main]
+  # Sin filtro de rutas: cualquier archivo de la raíz (.nvmrc, package.json,
+  # pnpm-workspace.yaml...) puede romper el build. En un repo público los
+  # minutos de Actions son gratis, así que compila en todos los PRs.
   pull_request:
     branches: [main]
-    paths:
-      - "apps/app/**"
-      - "packages/**"
-      - "pnpm-lock.yaml"
-      - ".github/workflows/build-windows.yml"
   workflow_dispatch:
 
 permissions:
@@ -47,6 +45,25 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
           rustc --version
+
+      # Caché de Rust: dependencias descargadas y compiladas. La clave cambia si
+      # cambia Cargo.lock o la versión de Rust, así nunca se reusa algo viejo.
+      - name: Versión de Rust para la caché
+        id: rust
+        shell: bash
+        run: echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+
+      - name: Caché de Rust
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            apps/app/src-tauri/target/
+          key: rust-windows-${{ steps.rust.outputs.version }}-${{ hashFiles('apps/app/src-tauri/Cargo.lock') }}
+          restore-keys: |
+            rust-windows-${{ steps.rust.outputs.version }}-
 
       - name: Instalar dependencias (exactas del lockfile)
         run: pnpm install --frozen-lockfile
