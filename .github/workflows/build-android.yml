@@ -1,0 +1,121 @@
+# Genera un APK de prueba para teléfonos ARM (32 y 64 bits). La llave se crea
+# en cada ejecución y se destruye al terminar: nunca sirve para producción.
+name: Build Android
+
+on:
+  push:
+    branches: [main]
+  # Sin filtro de rutas, igual que Windows: los archivos de la raíz también
+  # pueden romper la compilación nativa.
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: APK de Android de prueba
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NDK_VERSION: 29.0.13846066
+      BUILD_TOOLS_VERSION: 37.0.0
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Instalar pnpm (versión de package.json)
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Instalar Node (versión de .nvmrc)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Preparar Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Preparar SDK y NDK de Android
+        run: |
+          sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;$BUILD_TOOLS_VERSION" "ndk;$NDK_VERSION"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Preparar Rust estable y destinos Android
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android armv7-linux-androideabi
+          rustc --version
+
+      - name: Versión de Rust para la caché
+        id: rust
+        run: echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+
+      # Solo dependencias de Rust: no se guardan APKs, llaves, jniLibs ni
+      # salidas de Gradle. La clave incluye compilador, NDK y Cargo.lock.
+      - name: Caché de Rust
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: rust-android-${{ steps.rust.outputs.version }}-${{ env.NDK_VERSION }}-${{ hashFiles('apps/app/src-tauri/Cargo.lock') }}
+          restore-keys: |
+            rust-android-${{ steps.rust.outputs.version }}-${{ env.NDK_VERSION }}-
+
+      - name: Limpiar APKs anteriores
+        run: |
+          rm -rf apps/app/src-tauri/gen/android/app/build artifacts/android
+
+      - name: Instalar dependencias (exactas del lockfile)
+        run: pnpm install --frozen-lockfile
+
+      # Actualiza BuildTask.kt para el sistema del runner sin sobrescribir las
+      # personalizaciones del proyecto generado y guardado en el repositorio.
+      - name: Inicializar el proyecto Android
+        run: pnpm --filter @mostrador-libre/app tauri android init --ci --skip-targets-install
+
+      - name: Compilar el APK
+        run: pnpm --filter @mostrador-libre/app tauri android build --ci --apk --target aarch64 armv7 -- --locked
+
+      - name: Firmar con una llave temporal y verificar el APK
+        run: |
+          signing_dir=$(mktemp -d "$RUNNER_TEMP/android-signing.XXXXXX")
+          trap 'rm -rf "$signing_dir"' EXIT
+          openssl rand -base64 32 > "$signing_dir/password.txt"
+          keytool -genkeypair -noprompt -storetype JKS \
+            -keystore "$signing_dir/test.jks" \
+            -storepass:file "$signing_dir/password.txt" \
+            -keypass:file "$signing_dir/password.txt" \
+            -alias test -keyalg RSA -keysize 2048 -validity 30 \
+            -dname "CN=Mostrador Libre Prueba"
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION"
+          unsigned_apk=apps/app/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
+          mkdir -p artifacts/android
+          "$tools/zipalign" -P 16 -f 4 "$unsigned_apk" "$signing_dir/aligned.apk"
+          "$tools/apksigner" sign --ks "$signing_dir/test.jks" --ks-key-alias test \
+            --ks-pass "file:$signing_dir/password.txt" --key-pass "file:$signing_dir/password.txt" \
+            --out artifacts/android/mostrador-libre-android-prueba.apk "$signing_dir/aligned.apk"
+          "$tools/zipalign" -c -P 16 4 artifacts/android/mostrador-libre-android-prueba.apk
+          "$tools/apksigner" verify --verbose artifacts/android/mostrador-libre-android-prueba.apk
+
+      - name: Subir el APK firmado
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mostrador-libre-android-prueba
+          path: artifacts/android/mostrador-libre-android-prueba.apk
+          if-no-files-found: error
+          retention-days: 14
