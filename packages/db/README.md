@@ -20,7 +20,8 @@ aplica las migraciones al abrir y anota cuáles ya corrió
 ## Reglas
 
 - Dinero en centavos (`INTEGER`), cantidades en milésimas (`INTEGER`), nunca `REAL`.
-  Los `CHECK (typeof(...) = 'integer')` lo exigen dentro de la misma base.
+  Los `CHECK (typeof(...) = 'integer')` lo exigen dentro de la misma base. El precio
+  además tiene tope `Number.MAX_SAFE_INTEGER`: un entero mayor no se leería exacto.
 - Nada se borra: los productos se desactivan (`deactivateProduct`).
 - Toda escritura pasa por un esquema Zod de `core` antes de llegar a SQLite.
 - **En un JOIN, alias explícitos para las columnas que se repiten** (`id`, `created_at`...):
@@ -40,7 +41,11 @@ aplica las migraciones al abrir y anota cuáles ya corrió
 3. Revisa el `.sql` nuevo en `drizzle/`.
 4. Súmalo en `migrations()` de `apps/app/src-tauri/src/lib.rs` con la versión siguiente.
    Una prueba de `apps/app` falla si te olvidas.
-5. Nunca edites una migración ya publicada: el plugin guarda su checksum y la app
+5. Cambiar un `CHECK` obliga a SQLite a reconstruir la tabla: drizzle-kit genera
+   `__new_<tabla>`, copia las filas y la renombra. El plugin corre cada migración en una
+   transacción, donde `PRAGMA foreign_keys` no tiene efecto. Cuando haya claves
+   foráneas, revisa que el `DROP TABLE` no choque con ellas.
+6. Nunca edites una migración ya publicada: el plugin guarda su checksum y la app
    no abriría en las PCs donde ya corrió. Para corregir, crea otra migración.
 
 ## Pruebas

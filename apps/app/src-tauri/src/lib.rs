@@ -25,6 +25,12 @@ fn migrations() -> Vec<Migration> {
             sql: include_str!("../../../../packages/db/drizzle/0001_codigo_de_barras_unico.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 3,
+            description: "precio_entero_seguro",
+            sql: include_str!("../../../../packages/db/drizzle/0002_precio_entero_seguro.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 

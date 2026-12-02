@@ -33,6 +33,12 @@ const timestamps = {
  */
 const col = (column: AnySQLiteColumn) => sql.identifier(column.name);
 
+/**
+ * SQLite guarda enteros de 64 bits, pero JavaScript (y `Money` de `core`) solo lee
+ * exactos hasta 2^53 - 1. Un precio mayor haría fallar la lectura de toda la lista.
+ */
+const maxSafeInteger = sql.raw(String(Number.MAX_SAFE_INTEGER));
+
 const sqlList = (values: readonly string[]) =>
   sql.raw(values.map((value) => `'${value}'`).join(", "));
 const saleUnitList = sqlList(QUANTITY_UNITS);
@@ -84,7 +90,7 @@ export const products = sqliteTable(
       .where(sql`${col(table.active)} = 1 and ${col(table.barcode)} is not null`),
     check(
       "products_price_minor_is_cents",
-      sql`typeof(${col(table.priceMinor)}) = 'integer' and ${col(table.priceMinor)} >= 0`,
+      sql`typeof(${col(table.priceMinor)}) = 'integer' and ${col(table.priceMinor)} >= 0 and ${col(table.priceMinor)} <= ${maxSafeInteger}`,
     ),
     check("products_sale_unit_is_known", sql`${col(table.saleUnit)} in (${saleUnitList})`),
     check("products_currency_is_supported", sql`${col(table.currency)} in (${currencyList})`),

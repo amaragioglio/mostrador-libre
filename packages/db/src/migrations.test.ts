@@ -73,6 +73,17 @@ describe("migraciones", () => {
       }
     });
 
+    it("precio entero que JavaScript no lee exacto (mayor que 2^53 - 1)", () => {
+      // Literal en el SQL, como lo escribiría alguien que se salta Zod y el plugin.
+      expect(() => insertProduct(t.sqlite, { price_minor: "9007199254740993" })).toThrow(
+        /CHECK constraint failed: products_price_minor_is_cents/,
+      );
+      insertProduct(t.sqlite, { price_minor: String(Number.MAX_SAFE_INTEGER) });
+      expect(
+        t.sqlite.prepare("SELECT CAST(price_minor AS TEXT) AS price FROM products").get(),
+      ).toEqual({ price: "9007199254740991" });
+    });
+
     it("un REAL sin decimales se guarda como entero (el plugin de Tauri envía números como REAL)", () => {
       insertProduct(t.sqlite, { price_minor: "1250.0" });
       expect(
@@ -156,13 +167,16 @@ describe("migraciones", () => {
       expect(t.sqlite.prepare("SELECT count(*) AS n FROM products").get()).toEqual({ n: 2 });
     });
 
-    it("la migración aplica sobre una base con la versión 1 y datos", () => {
+    it("las migraciones siguientes aplican sobre una base con la versión 1 y datos", () => {
       const sqlite = new DatabaseSync(":memory:");
       try {
-        const [first, second] = migrations();
+        const [first, ...rest] = migrations();
         sqlite.exec(first?.sql ?? "");
         insertProduct(sqlite, { barcode: "'7790070012345'" });
-        sqlite.exec(second?.sql ?? "");
+        for (const migration of rest) sqlite.exec(migration.sql);
+        expect(sqlite.prepare("SELECT id, barcode FROM products").all()).toEqual([
+          { id: "p1", barcode: "7790070012345" },
+        ]);
         const indexes = sqlite
           .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'products'")
           .all()
