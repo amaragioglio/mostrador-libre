@@ -1,0 +1,18 @@
+[package]
+name = "mostrador-libre"
+version = "0.1.0"
+description = "Punto de venta e inventario para el comercio de barrio"
+license = "AGPL-3.0-or-later"
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+# El sufijo `_lib` evita un choque de nombres con el binario en Windows.
+name = "mostrador_libre_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7.6", features = [] }
+
+[dependencies]
+tauri = { version = "2.12.7", features = [] }

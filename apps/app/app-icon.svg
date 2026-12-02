@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <title>Mostrador Libre</title>
+  <rect width="1024" height="1024" rx="200" fill="#171717"/>
+  <rect x="192" y="560" width="640" height="88" rx="24" fill="#fafafa"/>
+  <rect x="232" y="648" width="56" height="200" rx="16" fill="#fafafa"/>
+  <rect x="736" y="648" width="56" height="200" rx="16" fill="#fafafa"/>
+  <path d="M232 520 L312 240 H712 L792 520 Z" fill="none" stroke="#fafafa" stroke-width="56" stroke-linejoin="round"/>
+  <path d="M432 240 L416 520 M592 240 L608 520" stroke="#fafafa" stroke-width="40"/>
+</svg>

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "Ventana principal. Sin permisos: la interfaz todavía no usa ninguna API nativa. Cada permiso nuevo se agrega con su issue.",
+  "windows": ["main"],
+  "permissions": []
+}
