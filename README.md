@@ -42,4 +42,9 @@ Para trabajar solo la interfaz en el navegador (sin Rust): `pnpm --filter app de
 - Seguridad: [SECURITY.md](SECURITY.md)
 
 ## Licencia
-[MIT](LICENSE) (se revisará antes de la primera versión pública).
+[AGPL-3.0](LICENSE). En palabras simples:
+- Puedes usar Mostrador Libre gratis, en tu negocio o en el de tus clientes.
+- Puedes modificarlo y redistribuirlo, siempre con la misma licencia.
+- Si ofreces una versión modificada como servicio (por ejemplo, en la nube), tienes que publicar tus cambios.
+
+El nombre y el logo de Mostrador Libre no están cubiertos por la licencia del código.
