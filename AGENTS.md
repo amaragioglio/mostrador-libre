@@ -85,7 +85,7 @@ Glosario de dominio (español → código):
 3. Escribe las pruebas junto con el código. La lógica de dinero, stock, caja y fiado **no entra sin pruebas**.
 4. Antes de abrir el PR, corre y pasa: `pnpm format`, `pnpm lint`, `pnpm typecheck`, `pnpm test`.
 5. Commits con formato convencional en español: `feat: apertura de caja`, `fix: redondeo en vuelto`.
-6. Abre el PR con la plantilla. Explica en español sencillo qué cambia, por qué y cómo probarlo. El dueño del repo está aprendiendo: el PR también le enseña.
+6. Abre el PR con la plantilla. Termina la descripción con `Closes #N` (en inglés: GitHub no reconoce "Cierra" y el issue no se cierra solo). Explica en español sencillo qué cambia, por qué y cómo probarlo. El dueño del repo está aprendiendo: el PR también le enseña.
 7. **No hagas merge.** Lo hace el dueño del repo después de revisar.
 
 Si algo no está claro o el issue pide una decisión de producto, **para y pregunta en el issue**. No improvises.
