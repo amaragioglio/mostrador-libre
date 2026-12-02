@@ -1,0 +1,328 @@
+/* Tokens locales. Las superficies, el texto y los estados se prueban en ambos temas. */
+:root,
+.light {
+  color-scheme: light;
+  --background: #f5f4ef;
+  --foreground: #182c29;
+  --surface: #ffffff;
+  --primary: #176047;
+  --primary-foreground: #ffffff;
+  --primary-hover: #104c37;
+  --secondary: #e6eee7;
+  --secondary-foreground: #234b3b;
+  --muted: #eeeee8;
+  --muted-foreground: #52615b;
+  --border: #c4cbc5;
+  --input: #75837a;
+  --ring: #176047;
+  --info: #eaf0f8;
+  --info-foreground: #234d78;
+  --success: #e6f3e9;
+  --success-foreground: #205c39;
+  --warning: #fff2d5;
+  --warning-foreground: #704606;
+  --destructive: #9f2c2c;
+  --destructive-foreground: #ffffff;
+  --danger: #ffeded;
+  --danger-foreground: #8f2525;
+  --font-sans: "Segoe UI", system-ui, sans-serif;
+  --text-base: 1.125rem;
+  --text-small: 1rem;
+  --text-amount: clamp(2.5rem, 5vw, 3.5rem);
+  --leading-base: 1.5;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
+  --radius-xl: 1.5rem;
+  --touch-target: 3rem;
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #111e1b;
+  --foreground: #f1f5ed;
+  --surface: #1b2b26;
+  --primary: #9dddaf;
+  --primary-foreground: #112f20;
+  --primary-hover: #b4ebc2;
+  --secondary: #2a4034;
+  --secondary-foreground: #d4ebd7;
+  --muted: #26372f;
+  --muted-foreground: #b3c3b8;
+  --border: #4a6054;
+  --input: #819a89;
+  --ring: #b0e8be;
+  --info: #22394f;
+  --info-foreground: #c6e0ff;
+  --success: #213e2c;
+  --success-foreground: #b1ebc0;
+  --warning: #443617;
+  --warning-foreground: #ffdb8a;
+  --destructive: #ffb4ab;
+  --destructive-foreground: #531615;
+  --danger: #482b2b;
+  --danger-foreground: #ffc6bd;
+}
+
+@layer base {
+  body {
+    margin: 0;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    line-height: var(--leading-base);
+  }
+
+  button,
+  input {
+    font: inherit;
+  }
+  button,
+  a,
+  input {
+    -webkit-tap-highlight-color: transparent;
+  }
+  :focus-visible {
+    outline: 3px solid var(--ring);
+    outline-offset: 4px;
+  }
+}
+
+@layer components {
+  .ml-button {
+    display: inline-flex;
+    min-height: var(--touch-target);
+    min-width: var(--touch-target);
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-6);
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    font-weight: 650;
+    line-height: 1.3;
+    text-align: center;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+    touch-action: manipulation;
+  }
+  .ml-button-primary {
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+  .ml-button-primary:hover {
+    background: var(--primary-hover);
+  }
+  .ml-button-secondary {
+    background: var(--secondary);
+    color: var(--secondary-foreground);
+  }
+  .ml-button-outline {
+    border-color: var(--input);
+    background: var(--surface);
+    color: var(--foreground);
+  }
+  .ml-button-ghost {
+    background: transparent;
+    color: var(--foreground);
+  }
+  .ml-button-destructive {
+    background: var(--destructive);
+    color: var(--destructive-foreground);
+  }
+  .ml-button-secondary:hover,
+  .ml-button-outline:hover,
+  .ml-button-ghost:hover {
+    background: var(--muted);
+    color: var(--foreground);
+  }
+  .ml-button-lg {
+    min-height: 3.5rem;
+    padding-inline: var(--space-8);
+    font-size: 1.25rem;
+  }
+  .ml-button-sm {
+    padding: var(--space-2) var(--space-3);
+  }
+  .ml-button:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+  .ml-field {
+    display: grid;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  .ml-field label {
+    font-weight: 650;
+  }
+  .ml-field input {
+    width: 100%;
+    min-width: 0;
+    min-height: 3.5rem;
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--input);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--foreground);
+  }
+  .ml-field input::placeholder {
+    color: var(--muted-foreground);
+    opacity: 1;
+  }
+  .ml-field input[aria-invalid="true"] {
+    border: 2px solid var(--destructive);
+  }
+  .ml-field input:disabled {
+    background: var(--muted);
+    cursor: not-allowed;
+  }
+  .ml-field-hint,
+  .ml-field-error {
+    margin: 0;
+    font-size: var(--text-small);
+  }
+  .ml-field-hint {
+    color: var(--muted-foreground);
+  }
+  .ml-field-error {
+    color: var(--danger-foreground);
+  }
+  .ml-alert {
+    display: flex;
+    align-items: start;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    border: 1px solid currentColor;
+    border-radius: var(--radius-sm);
+    font-size: var(--text-small);
+  }
+  .ml-alert-title {
+    margin: 0;
+    font-size: var(--text-base);
+    font-weight: 650;
+  }
+  .ml-alert-mark {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 1.5rem;
+    height: 1.5rem;
+    margin-top: var(--space-1);
+    border: 1.5px solid currentColor;
+    border-radius: 50%;
+    font-weight: 700;
+  }
+  .ml-alert-info {
+    background: var(--info);
+    color: var(--info-foreground);
+  }
+  .ml-alert-success {
+    background: var(--success);
+    color: var(--success-foreground);
+  }
+  .ml-alert-warning {
+    background: var(--warning);
+    color: var(--warning-foreground);
+  }
+  .ml-alert-danger {
+    background: var(--danger);
+    color: var(--danger-foreground);
+  }
+  .ml-product {
+    display: flex;
+    min-width: 0;
+    min-height: var(--touch-target);
+    flex-direction: column;
+    align-items: stretch;
+    padding: var(--space-4);
+    border: 1px solid var(--input);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    color: var(--foreground);
+    text-align: left;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .ml-product:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+  .ml-product:hover {
+    background: var(--muted);
+  }
+  .ml-product[aria-pressed="true"] {
+    box-shadow: inset 0 0 0 2px var(--primary);
+    border-color: var(--primary);
+  }
+  .ml-product-illustration {
+    display: grid;
+    place-items: center;
+    align-self: start;
+    width: 3rem;
+    height: 3rem;
+    margin-bottom: var(--space-4);
+    border-radius: var(--radius-sm);
+    background: var(--secondary);
+    color: var(--secondary-foreground);
+    font-size: 1.5rem;
+    font-weight: 700;
+  }
+  .ml-product-name {
+    font-weight: 650;
+    overflow-wrap: anywhere;
+  }
+  .ml-product-code {
+    color: var(--muted-foreground);
+    font-size: var(--text-small);
+  }
+  .ml-product-bottom {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin-top: var(--space-4);
+  }
+  .ml-product-bottom strong {
+    font-size: 1.5rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .ml-product-bottom > span {
+    color: var(--muted-foreground);
+    font-size: var(--text-small);
+  }
+  .ml-keypad {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    display: grid;
+    gap: var(--space-3);
+  }
+  .ml-keypad-actions {
+    display: grid;
+    grid-template-columns: 2fr 1fr;
+    gap: var(--space-3);
+  }
+  .ml-keypad-digits {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+  .ml-keypad-digits .ml-button {
+    min-height: 3.5rem;
+    padding: var(--space-2);
+    font-size: 1.5rem;
+  }
+  .ml-keypad-zero {
+    grid-column: span 2;
+  }
+}

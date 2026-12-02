@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@mostrador-libre/core": "workspace:*",
+    "@mostrador-libre/ui": "workspace:*",
     "@radix-ui/react-slot": "^1.5.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
