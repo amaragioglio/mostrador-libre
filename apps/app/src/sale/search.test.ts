@@ -32,11 +32,11 @@ describe("entrada del lector y búsqueda de venta", () => {
       { ...rice, id: "other", name: "Arroz integral", barcode: "001234" },
       { ...rice, active: false, id: "inactive" },
     ];
-    expect(saleMatches(products, " ARROZ ")).toHaveLength(2);
-    expect(saleMatches(products, "3*00123")).toHaveLength(2);
-    expect(resolveSaleProduct(products, "00123")).toBe(rice);
-    expect(resolveSaleProduct(products, "Arroz")).toBeUndefined();
-    expect(resolveSaleProduct(products, "integral")?.id).toBe("other");
-    expect(resolveSaleProduct(products, "missing")).toBeUndefined();
+    expect(saleMatches(products, " ARROZ ", "es-AR")).toHaveLength(2);
+    expect(saleMatches(products, "3*00123", "es-AR")).toHaveLength(2);
+    expect(resolveSaleProduct(products, "00123", "es-AR")).toBe(rice);
+    expect(resolveSaleProduct(products, "Arroz", "es-AR")).toBeUndefined();
+    expect(resolveSaleProduct(products, "integral", "es-AR")?.id).toBe("other");
+    expect(resolveSaleProduct(products, "missing", "es-AR")).toBeUndefined();
   });
 });

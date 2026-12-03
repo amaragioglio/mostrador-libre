@@ -36,6 +36,13 @@
       "when": 1796309465335,
       "tag": "0004_tasa_del_dia",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796321247334,
+      "tag": "0005_configuracion_del_comercio",
+      "breakpoints": true
     }
   ]
 }

@@ -45,7 +45,7 @@ describe("base local de la app", () => {
   it("Rust registra todas las migraciones de Drizzle, en orden", () => {
     const registered = [
       ...libRs.matchAll(
-        /version: (\d+),[\s\S]*?include_str!\("\.\.\/\.\.\/\.\.\/\.\.\/packages\/db\/drizzle\/([\w-]+)\.sql"\)/g,
+        /version: (\d+),[\s\S]*?include_str!\(\s*"\.\.\/\.\.\/\.\.\/\.\.\/packages\/db\/drizzle\/([\w-]+)\.sql"\s*\)/g,
       ),
     ].map(([, version, tag]) => ({ version: Number(version), tag }));
 

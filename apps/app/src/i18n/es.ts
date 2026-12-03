@@ -2,6 +2,30 @@
 import type { Stringify } from "@mostrador-libre/ui";
 
 export const es = {
+  store: {
+    title: "Tu comercio",
+    name: "Nombre del comercio",
+    country: "País",
+    countries: { AR: "Argentina", VE: "Venezuela" },
+    baseCurrency: "Moneda base",
+    secondaryCurrency: "Moneda secundaria (opcional)",
+    noSecondaryCurrency: "Sin moneda secundaria",
+    locale: "Formato regional",
+    save: "Guardar configuración",
+    completeHint: "Completa la configuración del comercio para comenzar a trabajar.",
+    ownerRequired: "El dueño debe completar la configuración del comercio para continuar.",
+    loading: "Cargando la configuración del comercio…",
+    configureRate: "Configurar la tasa del día",
+    errors: {
+      name: "Escribe un nombre de comercio de hasta 120 caracteres.",
+      country: "Elige Argentina o Venezuela.",
+      baseCurrency: "Elige una moneda válida.",
+      secondaryCurrency: "La moneda secundaria debe ser válida y distinta de la base.",
+      locale: "El formato regional debe corresponder al país.",
+      save: "No se pudo guardar la configuración. Vuelve a intentarlo.",
+      load: "No se pudo cargar la configuración del comercio.",
+    },
+  },
   showcase: {
     brand: "Mostrador Libre",
     brandMark: "m.",
@@ -259,7 +283,8 @@ export const es = {
   },
   users: {
     welcome: "Bienvenido a tu mostrador",
-    setupHint: "Crea tu usuario dueño. Después podrás agregar a quienes atienden contigo.",
+    setupHint:
+      "Configura tu comercio y crea tu usuario dueño. Después podrás agregar a quienes atienden contigo.",
     setup: "Crear mi acceso",
     signIn: "Entrar al mostrador",
     selectHint: "Elige tu nombre e ingresa tu PIN.",

@@ -19,25 +19,35 @@ const cart = addLine(emptyCart("USD"), {
 const rate = exchangeRate({ from: "USD", to: "VES", rate: "36.5", effectiveAt: "2026-12-03" });
 
 describe("adaptador de cobro", () => {
+  it.each(["es-AR", "es-VE"])("usa %s en los montos, sin cambiar moneda ni centavos", (locale) => {
+    const amount = money(Number.MAX_SAFE_INTEGER, "VES");
+    expect(
+      parsePayment("cash", amountInput(amount, locale), "VES", "VES", null, locale).data?.amount,
+    ).toEqual(amount);
+    expect(
+      parsePayment("mobile_payment", "182,50", "VES", "USD", rate, locale).data?.exchangeRate,
+    ).toEqual(rate);
+  });
   it("valida con los esquemas de core sin perder centavos", () => {
-    expect(parsePayment("cash", "12,50", "USD", "USD", rate).data).toEqual(
+    expect(parsePayment("cash", "12,50", "USD", "USD", rate, "es-AR").data).toEqual(
       payment({ method: "cash", amount: money(1250, "USD") }),
     );
-    expect(parsePayment("mobile_payment", "182,50", "VES", "USD", rate).data?.exchangeRate).toEqual(
-      rate,
-    );
+    expect(
+      parsePayment("mobile_payment", "182,50", "VES", "USD", rate, "es-AR").data?.exchangeRate,
+    ).toEqual(rate);
     for (const value of ["", "0", "-1", "12,501", "NaN"])
-      expect(parsePayment("cash", value, "USD", "USD", null).success).toBe(false);
-    expect(parsePayment("invalid", "10", "USD", "USD", null).success).toBe(false);
-    expect(parsePayment("cash", "1,50", "CLP", "CLP", null).success).toBe(false);
+      expect(parsePayment("cash", value, "USD", "USD", null, "es-AR").success).toBe(false);
+    expect(parsePayment("invalid", "10", "USD", "USD", null, "es-AR").success).toBe(false);
+    expect(parsePayment("cash", "1,50", "CLP", "CLP", null, "es-AR").success).toBe(false);
   });
   it("los montos rápidos y el texto exacto conservan la moneda y decimales", () => {
-    expect(quickAmounts("USD").map((item) => item.minor)).toEqual([
+    expect(quickAmounts("USD", "es-AR").map((item) => item.minor)).toEqual([
       100, 500, 1000, 2000, 5000, 10000,
     ]);
-    expect(quickAmounts("CLP")[0]).toEqual(money(1, "CLP"));
+    expect(quickAmounts("CLP", "es-AR")[0]).toEqual(money(1, "CLP"));
     expect(
-      parsePayment("cash", amountInput(money(123456, "VES")), "VES", "VES", null).data?.amount,
+      parsePayment("cash", amountInput(money(123456, "VES"), "es-AR"), "VES", "VES", null, "es-AR")
+        .data?.amount,
     ).toEqual(money(123456, "VES"));
   });
   it("cierra con core antes de llamar a saveSale y entrega los pagos y tasas separados", async () => {

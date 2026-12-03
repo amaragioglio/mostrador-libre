@@ -46,6 +46,14 @@ fn migrations() -> Vec<Migration> {
             sql: include_str!("../../../../packages/db/drizzle/0004_tasa_del_dia.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 6,
+            description: "configuracion_del_comercio",
+            sql: include_str!(
+                "../../../../packages/db/drizzle/0005_configuracion_del_comercio.sql"
+            ),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 

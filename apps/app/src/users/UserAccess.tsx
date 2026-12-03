@@ -1,9 +1,21 @@
-import { type User, type UserInput, userInputSchema } from "@mostrador-libre/core";
+import {
+  type StoreConfigurationInput,
+  storeConfigurationInputSchema,
+  type User,
+  type UserInput,
+  userInputSchema,
+} from "@mostrador-libre/core";
 import { type Authentication, AuthenticationError, type UserSession } from "@mostrador-libre/db";
 import { Alert, Button, Field } from "@mostrador-libre/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { messages } from "@/i18n";
+import {
+  configurationErrors,
+  initialStoreConfiguration,
+  type StoreConfigurationErrors,
+  StoreConfigurationFields,
+} from "../store/StoreConfiguration";
 
 const t = messages.users;
 
@@ -22,7 +34,7 @@ export function UserForm({
   onSave,
 }: {
   setup?: boolean;
-  onSave(input: UserInput): Promise<void>;
+  onSave(input: UserInput, store?: StoreConfigurationInput): Promise<void>;
 }) {
   const {
     register,
@@ -36,6 +48,8 @@ export function UserForm({
   const [pending, setPending] = useState(false);
   const [error, setMessage] = useState<string>();
   const locked = useRef(false);
+  const [store, setStore] = useState(initialStoreConfiguration);
+  const [storeErrors, setStoreErrors] = useState<StoreConfigurationErrors>({});
 
   return (
     <form
@@ -43,6 +57,8 @@ export function UserForm({
       onSubmit={handleSubmit(async (input) => {
         if (locked.current) return;
         const parsed = userInputSchema.safeParse(input);
+        const configuration = storeConfigurationInputSchema.safeParse(store);
+        if (setup) setStoreErrors(configurationErrors(store));
         if (!parsed.success) {
           for (const issue of parsed.error.issues) {
             const field = issue.path[0];
@@ -52,13 +68,17 @@ export function UserForm({
           }
           return;
         }
+        if (setup && !configuration.success) return;
         locked.current = true;
         setPending(true);
         setMessage(undefined);
         // El PIN sale del formulario antes de esperar el hash o la escritura.
         reset({ name: input.name, role: input.role, pin: "" });
         try {
-          await onSave(parsed.data);
+          await onSave(
+            parsed.data,
+            setup && configuration.success ? configuration.data : undefined,
+          );
           reset({ name: "", role: setup ? "owner" : "cashier", pin: "" });
         } catch (cause) {
           setMessage(errorText(cause));
@@ -70,12 +90,15 @@ export function UserForm({
     >
       {error && <Alert tone="danger" title={error} />}
       <fieldset disabled={pending} className="grid min-w-0 gap-5 border-0 p-0">
+        {setup && (
+          <StoreConfigurationFields value={store} onChange={setStore} errors={storeErrors} />
+        )}
         <Field
           label={t.name}
           {...register("name")}
           error={errors.name?.message ?? ""}
           autoComplete="off"
-          autoFocus
+          autoFocus={!setup}
         />
         {!setup && (
           <div className="ml-field">
@@ -109,9 +132,11 @@ export function UserForm({
 export function UserAccess({
   authentication,
   onSignIn,
+  onSetup,
 }: {
   authentication: Authentication;
   onSignIn(session: UserSession): void;
+  onSetup(input: UserInput, store: StoreConfigurationInput): Promise<void>;
 }) {
   const [state, setState] = useState<{ setup: boolean; users: User[] }>();
   const [loadError, setLoadError] = useState(false);
@@ -155,9 +180,14 @@ export function UserAccess({
       {state.setup ? (
         <UserForm
           setup
-          onSave={async (input) => {
-            const owner = await authentication.setupOwner(input);
-            onSignIn(await authentication.signIn(owner.id, input.pin));
+          onSave={async (input, store) => {
+            if (!store) return;
+            try {
+              await onSetup(input, store);
+            } catch (error) {
+              load();
+              throw error;
+            }
           }}
         />
       ) : (
