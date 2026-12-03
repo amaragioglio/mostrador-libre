@@ -56,6 +56,10 @@ test("lector, multiplicador, búsqueda, edición y atajos sin escribir ventas", 
   const initialChanges = storage.sqlite.prepare("select total_changes() as total").get()?.total;
   const search = page.getByLabel(t.search, { exact: true });
   await expect(search).toBeFocused();
+  await page.getByRole("button", { name: messages.showcase.theme }).click();
+  await expect(search).toBeFocused();
+  await page.getByRole("button", { name: messages.showcase.theme }).click();
+  await expect(search).toBeFocused();
   await page.keyboard.type("3*00123");
   await page.keyboard.press("Enter");
   await expect(page.getByLabel(t.total, { exact: true })).toContainText("37,50");

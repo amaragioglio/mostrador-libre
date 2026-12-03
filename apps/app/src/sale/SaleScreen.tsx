@@ -60,8 +60,7 @@ export function SaleScreen({ database, active }: { database: Database; active: b
     focusSearch();
     const focus = () => focusSearch();
     const pointer = (event: PointerEvent) => {
-      if (event.target instanceof Element && !event.target.closest("input,button,select,a"))
-        focus();
+      if (event.target instanceof Element && !event.target.closest("input,select,a")) focus();
     };
     window.addEventListener("focus", focus);
     document.addEventListener("pointerup", pointer);
