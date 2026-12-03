@@ -4,6 +4,11 @@ import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { test as base } from "@playwright/test";
 
+interface Statement {
+  sql: string;
+  params?: SQLInputValue[];
+}
+
 interface TestStorage {
   sqlite: DatabaseSync;
   failNext: "read" | "write" | undefined;
@@ -34,22 +39,40 @@ export const test = base.extend<{ storage: TestStorage }>({
     // Solo se reemplaza el transporte nativo. React, core y db corren sin mocks.
     await page.exposeFunction(
       "testSqlInvoke",
-      async (command: string, args: { db: string; query?: string; values?: SQLInputValue[] }) => {
-        if (command === "plugin:sql|load") return args.db;
-        const query = args.query ?? "";
-        const write = /^(insert|update)/i.test(query);
-        const read = /^select .* from "products"/i.test(query);
-        if ((write && storage.failNext === "write") || (read && storage.failNext === "read")) {
-          if (write) storage.failNext = undefined;
-          throw new Error("Error simulado del disco");
+      async (
+        command: string,
+        args: { sql?: string; params?: SQLInputValue[]; statements?: Statement[] },
+      ) => {
+        const all = ({ sql, params }: Statement) => {
+          const statement = storage.sqlite.prepare(sql);
+          statement.setReturnArrays(true);
+          return statement.all(...(params ?? []));
+        };
+        if (command === "db_select") {
+          const statement = { sql: args.sql ?? "", params: args.params ?? [] };
+          if (storage.failNext === "read" && /^select .* from "products"/i.test(statement.sql)) {
+            throw new Error("Error simulado del disco");
+          }
+          return all(statement);
         }
-        if (write && storage.writeDelay > 0)
-          await new Promise((resolve) => setTimeout(resolve, storage.writeDelay));
-        const statement = storage.sqlite.prepare(query);
-        if (command === "plugin:sql|select") return statement.all(...(args.values ?? []));
-        if (command === "plugin:sql|execute") {
-          const result = statement.run(...(args.values ?? []));
-          return [Number(result.changes), Number(result.lastInsertRowid)];
+        if (command === "db_transaction") {
+          const statements = args.statements ?? [];
+          if (storage.failNext === "write") {
+            storage.failNext = undefined;
+            throw new Error("Error simulado del disco");
+          }
+          if (storage.writeDelay > 0)
+            await new Promise((resolve) => setTimeout(resolve, storage.writeDelay));
+          // Como Rust: todas las sentencias en una transacción.
+          storage.sqlite.exec("BEGIN");
+          try {
+            const results = statements.map(all);
+            storage.sqlite.exec("COMMIT");
+            return results;
+          } catch (error) {
+            storage.sqlite.exec("ROLLBACK");
+            throw error;
+          }
         }
         throw new Error(`Comando inesperado: ${command}`);
       },

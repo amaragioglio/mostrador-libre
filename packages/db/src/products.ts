@@ -36,7 +36,7 @@ export class DuplicateBarcodeError extends Error {
 /** Así informa SQLite un choque con `products_active_barcode_unique` (por columnas, no por nombre). */
 const BARCODE_CONFLICT = "UNIQUE constraint failed: products.barcode";
 
-/** Drizzle envuelve el error del driver; el plugin de Tauri lo entrega como texto. */
+/** Drizzle envuelve el error del driver; Tauri lo entrega como texto. */
 function isBarcodeConflict(error: unknown): boolean {
   for (let current = error; current !== undefined && current !== null; ) {
     const message = current instanceof Error ? current.message : String(current);

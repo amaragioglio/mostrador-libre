@@ -170,14 +170,14 @@ describe("código de barras único entre productos activos", () => {
   });
 
   it("si la base rechaza el código (escritura en el medio), da el mismo error", async () => {
-    // El plugin de Tauri rechaza con el mensaje de sqlx como texto, no como Error.
+    // Tauri rechaza `invoke` con el mensaje de sqlx como texto, no como Error.
     const db = createDatabase({
       select: t.driver.select,
-      async execute(query, bindValues) {
-        if (query.startsWith("insert into")) {
+      async transaction(statements) {
+        if (statements.some(({ sql }) => sql.startsWith("insert into"))) {
           throw "error returned from database: (code: 2067) UNIQUE constraint failed: products.barcode";
         }
-        return t.driver.execute(query, bindValues);
+        return t.driver.transaction(statements);
       },
     });
     await expect(createProduct(db, rice, created)).rejects.toThrow(DuplicateBarcodeError);
@@ -186,7 +186,7 @@ describe("código de barras único entre productos activos", () => {
   it("otros errores de la base no se disfrazan de código repetido", async () => {
     const db = createDatabase({
       select: t.driver.select,
-      async execute() {
+      async transaction() {
         throw new Error("database is locked");
       },
     });

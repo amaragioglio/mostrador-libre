@@ -1,7 +1,14 @@
 // Esquema Drizzle, migraciones y acceso a datos de la base local (SQLite).
 // Las migraciones SQL viven en `drizzle/` y la app las aplica al arrancar.
-export { createDatabase, type Database, type SqlDriver, type SqlRow } from "./client";
-export { configureSqlite, DatabaseSetupError } from "./configure";
+export {
+  createDatabase,
+  type Database,
+  InvalidSqlParamError,
+  type SqlDriver,
+  type SqlParam,
+  type SqlRow,
+  type SqlStatement,
+} from "./client";
 export { uuidv7 } from "./id";
 export {
   createProduct,
@@ -13,6 +20,5 @@ export {
   ProductNotFoundError,
   updateProduct,
 } from "./products";
-export { DuplicateColumnError } from "./row-shape";
 export * as schema from "./schema";
 export { getSetting, setSetting } from "./settings";

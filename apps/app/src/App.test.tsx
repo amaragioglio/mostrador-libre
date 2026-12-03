@@ -5,7 +5,7 @@ import { App } from "./App";
 import { messages } from "./i18n";
 
 describe("pantalla de catálogo", () => {
-  const database = createDatabase({ execute: async () => ({}), select: async () => [] });
+  const database = createDatabase({ select: async () => [], transaction: async () => [] });
   const html = renderToStaticMarkup(<App database={database} />);
 
   it("abre el catálogo con los componentes compartidos y conserva el tema", () => {

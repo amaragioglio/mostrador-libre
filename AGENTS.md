@@ -24,7 +24,7 @@ No agregues funciones que el issue no pide. Menos cosas, bien hechas.
 | Interfaz | React + TypeScript + Vite |
 | Estilo | Tailwind CSS + shadcn/ui (Radix) |
 | Lógica de negocio | `packages/core`: TypeScript puro, sin React ni base de datos |
-| Base de datos | SQLite en el dispositivo, vía el plugin oficial `sql` de Tauri |
+| Base de datos | SQLite en el dispositivo, vía sqlx desde Rust (ADR 0007) |
 | Esquema y migraciones | Drizzle ORM (`packages/db`) |
 | Validación | Zod |
 | Estado y formularios | Zustand + React Hook Form |
