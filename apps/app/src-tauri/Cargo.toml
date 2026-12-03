@@ -25,3 +25,6 @@ tauri-plugin-sql = { version = "~2.6.0", features = ["sqlite"] }
 # misma versión y las mismas features que ya trae tauri-plugin-sql: no suma
 # crates nuevos al Cargo.lock.
 sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }
+# El autorizador de SQLite (sqlite3_set_authorizer) que reserva a Rust el control
+# de la transacción. Es la misma versión que ya usa sqlx: no suma crates nuevos.
+libsqlite3-sys = "0.30"

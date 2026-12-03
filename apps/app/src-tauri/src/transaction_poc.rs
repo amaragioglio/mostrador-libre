@@ -10,14 +10,24 @@
 //!    encabezado de la venta queda guardado aunque la venta falle.
 //! 3. Una conexión de solo lectura rechaza cualquier escritura, aunque el SQL
 //!    venga escrito a mano: así la interfaz puede leer sin poder escribir.
+//! 4. Solo Rust controla la transacción: el SQL recibido no puede cerrarla ni
+//!    abrir otra (`COMMIT`, `END`, `ROLLBACK`, `SAVEPOINT`, `RELEASE`), tampoco
+//!    escondido en un texto con varias sentencias, ni `ATTACH`/`DETACH`. Lo
+//!    impide un autorizador de SQLite, que revisa CADA sentencia al prepararla.
+//!    En la conexión de lectura también bloquea `VACUUM INTO` (que copia la base
+//!    a otro archivo). Revisión de Codex en #44.
 //!
 //! Las tablas `sales` y `sale_lines` de aquí son de juguete: el esquema real de
 //! la venta llega con su propio issue.
 
+use std::ffi::{c_char, c_int, c_void};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
+use libsqlite3_sys as ffi;
+use sqlx::sqlite::{
+    SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePool, SqlitePoolOptions,
+};
 use sqlx::{Connection, Executor};
 
 /// Un valor para un `?` del SQL. No hay variante decimal a propósito: dinero y
@@ -33,12 +43,66 @@ struct Statement {
     params: Vec<Param>,
 }
 
+/// Autorizador: SQLite lo llama al preparar cada sentencia (también cada una de
+/// un texto con varias). Niega el control de transacciones y salir del archivo.
+unsafe extern "C" fn deny_control_and_files(
+    _user_data: *mut c_void,
+    action: c_int,
+    _arg1: *const c_char,
+    _arg2: *const c_char,
+    _database: *const c_char,
+    _trigger: *const c_char,
+) -> c_int {
+    match action {
+        ffi::SQLITE_TRANSACTION
+        | ffi::SQLITE_SAVEPOINT
+        | ffi::SQLITE_ATTACH
+        | ffi::SQLITE_DETACH => ffi::SQLITE_DENY,
+        _ => ffi::SQLITE_OK,
+    }
+}
+
+/// Prende o apaga el autorizador. Cambiarlo invalida las sentencias ya
+/// preparadas, así que las que estén en la caché de sqlx se vuelven a revisar.
+async fn guard(conn: &mut SqliteConnection, on: bool) -> Result<(), sqlx::Error> {
+    let mut handle = conn.lock_handle().await?;
+    let raw = handle.as_raw_handle().as_ptr();
+    let callback = if on {
+        Some(deny_control_and_files as _)
+    } else {
+        None
+    };
+    // SAFETY: `raw` es la conexión viva que tenemos bloqueada; el callback no usa datos propios.
+    unsafe {
+        ffi::sqlite3_set_authorizer(raw, callback, std::ptr::null_mut());
+    }
+    Ok(())
+}
+
 /// El corazón de la opción elegida: todas las sentencias en una transacción,
 /// en una sola conexión. Si una falla, se deshace todo y se devuelve el error.
+/// Rust abre y cierra la transacción; el SQL recibido corre con el autorizador
+/// prendido, así que no puede cerrarla antes de tiempo.
 async fn run_transaction(pool: &SqlitePool, statements: &[Statement]) -> Result<(), sqlx::Error> {
     // `begin` toma UNA conexión del pool y la retiene hasta commit o rollback:
     // todas las sentencias de abajo van por esa misma conexión.
     let mut tx = pool.begin().await?;
+    guard(&mut tx, true).await?;
+    let result = run_statements(&mut tx, statements).await;
+    guard(&mut tx, false).await?;
+    match result {
+        Ok(()) => tx.commit().await,
+        Err(error) => {
+            tx.rollback().await?;
+            Err(error)
+        }
+    }
+}
+
+async fn run_statements(
+    conn: &mut SqliteConnection,
+    statements: &[Statement],
+) -> Result<(), sqlx::Error> {
     for statement in statements {
         let mut query = sqlx::query(statement.sql);
         for param in &statement.params {
@@ -47,12 +111,9 @@ async fn run_transaction(pool: &SqlitePool, statements: &[Statement]) -> Result<
                 Param::Text(value) => query.bind(*value),
             };
         }
-        if let Err(error) = query.execute(&mut *tx).await {
-            tx.rollback().await?;
-            return Err(error);
-        }
+        query.execute(&mut *conn).await?;
     }
-    tx.commit().await
+    Ok(())
 }
 
 const SCHEMA: &str = "
@@ -175,11 +236,21 @@ fn a_sale_that_fails_on_the_second_line_leaves_nothing_saved() {
             error.to_string().contains("CHECK constraint failed"),
             "falló por otra razón: {error}"
         );
-        assert_eq!(count(&pool, "sales").await, 0, "quedó el encabezado de la venta");
-        assert_eq!(count(&pool, "sale_lines").await, 0, "quedaron líneas sueltas");
+        assert_eq!(
+            count(&pool, "sales").await,
+            0,
+            "quedó el encabezado de la venta"
+        );
+        assert_eq!(
+            count(&pool, "sale_lines").await,
+            0,
+            "quedaron líneas sueltas"
+        );
 
         // La conexión quedó limpia: la misma venta, ya corregida, se guarda entera.
-        run_transaction(&pool, &sale_with_three_lines(false)).await.unwrap();
+        run_transaction(&pool, &sale_with_three_lines(false))
+            .await
+            .unwrap();
         assert_eq!(count(&pool, "sales").await, 1);
         assert_eq!(count(&pool, "sale_lines").await, 3);
         pool.close().await;
@@ -233,7 +304,9 @@ fn a_read_only_connection_rejects_every_write() {
         let db = TempDatabase::new();
         let writer = db.pool(1).await;
         writer.execute(SCHEMA).await.unwrap();
-        run_transaction(&writer, &sale_with_three_lines(false)).await.unwrap();
+        run_transaction(&writer, &sale_with_three_lines(false))
+            .await
+            .unwrap();
 
         let mut reader = sqlx::SqliteConnection::connect_with(&db.options().read_only(true))
             .await
@@ -260,6 +333,93 @@ fn a_read_only_connection_rejects_every_write() {
 
         assert_eq!(count(&writer, "sales").await, 1);
         assert_eq!(count(&writer, "sale_lines").await, 3);
+        reader.close().await.unwrap();
+        writer.close().await;
+    });
+}
+
+fn raw(sql: &'static str) -> Statement {
+    Statement {
+        sql,
+        params: vec![],
+    }
+}
+
+#[test]
+fn the_received_sql_cannot_close_the_transaction_early() {
+    tauri::async_runtime::block_on(async {
+        let db = TempDatabase::new();
+        let pool = db.pool(1).await;
+        pool.execute(SCHEMA).await.unwrap();
+
+        let attempts: Vec<Vec<Statement>> = vec![
+            // Encabezado, COMMIT anticipado y una línea inválida.
+            vec![sale_header(), raw("COMMIT"), line("line-2", "Queso", 0, 2_400)],
+            vec![sale_header(), raw("END"), line("line-2", "Queso", 0, 2_400)],
+            vec![sale_header(), raw("ROLLBACK")],
+            vec![raw("SAVEPOINT p"), sale_header(), raw("RELEASE p")],
+            // Varias sentencias en un mismo texto: SQLite revisa cada una.
+            vec![raw(
+                "INSERT INTO sales (id, total_minor) VALUES ('sale-9', 1); COMMIT; \
+                 INSERT INTO sale_lines (id, sale_id, product_name, quantity_milli, subtotal_minor) \
+                 VALUES ('l', 'sale-9', 'x', 0, 1)",
+            )],
+            vec![raw("ATTACH 'otra.db' AS otra")],
+        ];
+        for statements in &attempts {
+            let error = run_transaction(&pool, statements)
+                .await
+                .expect_err(&format!(
+                    "se aceptó: {}",
+                    statements
+                        .iter()
+                        .map(|s| s.sql)
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                ));
+            assert!(error.to_string().contains("not authorized"), "{error}");
+            assert_eq!(count(&pool, "sales").await, 0, "quedó algo guardado");
+        }
+
+        // Rust sí puede cerrar su transacción: una venta normal se guarda entera.
+        run_transaction(&pool, &sale_with_three_lines(false))
+            .await
+            .unwrap();
+        assert_eq!(count(&pool, "sales").await, 1);
+        assert_eq!(count(&pool, "sale_lines").await, 3);
+        pool.close().await;
+    });
+}
+
+#[test]
+fn the_read_channel_cannot_copy_or_attach_other_files() {
+    tauri::async_runtime::block_on(async {
+        let db = TempDatabase::new();
+        let writer = db.pool(1).await;
+        writer.execute(SCHEMA).await.unwrap();
+
+        let mut reader = SqliteConnection::connect_with(&db.options().read_only(true))
+            .await
+            .unwrap();
+        guard(&mut reader, true).await.unwrap();
+
+        let copy = db.dir.join("copia.db");
+        let vacuum = format!("VACUUM INTO '{}'", copy.display());
+        let attach = format!("ATTACH '{}' AS otra", db.dir.join("otra.db").display());
+        for sql in [vacuum.as_str(), attach.as_str(), "BEGIN"] {
+            let error = reader
+                .execute(sql)
+                .await
+                .expect_err(&format!("la conexión de lectura aceptó: {sql}"));
+            assert!(error.to_string().contains("authoriz"), "{sql}: {error}");
+        }
+        assert!(!copy.exists(), "VACUUM INTO creó una copia de la base");
+
+        let sales: i64 = sqlx::query_scalar("SELECT count(*) FROM sales")
+            .fetch_one(&mut reader)
+            .await
+            .unwrap();
+        assert_eq!(sales, 0);
         reader.close().await.unwrap();
         writer.close().await;
     });

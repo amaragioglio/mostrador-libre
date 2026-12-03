@@ -41,25 +41,28 @@ Además, el plugin manda todos los números como decimales (`f64`). Un entero ma
 - Dos comandos propios:
   - `db_select(sql, params)`: corre en una conexión de solo lectura. Drizzle sigue armando las consultas igual que hoy.
   - `db_transaction(statements)`: recibe la lista completa de sentencias (`{ sql, params }`) que armó Drizzle con `db.batch([...])`, después de validar con Zod en `core`. Rust las corre **en una transacción, en la conexión de escritura**. Si una falla, se deshace todo y se devuelve el error. Una escritura suelta es una lista de un elemento.
+- **Solo Rust controla la transacción.** Rust la abre y la cierra; el SQL recibido corre con un *autorizador* de SQLite (`sqlite3_set_authorizer`) que niega `BEGIN`, `COMMIT`/`END`, `ROLLBACK`, `SAVEPOINT`/`RELEASE`, `ATTACH` y `DETACH`. SQLite llama al autorizador al preparar **cada** sentencia, también cada una de un texto con varias (sqlx 0.8 las acepta), así que un `COMMIT` escondido no puede guardar media venta. En la conexión de lectura el mismo autorizador queda siempre prendido: así tampoco puede `ATTACH` ni `VACUUM INTO` (que copia la base a otro archivo y por dentro hace un `ATTACH`). Esto va **con los comandos iniciales**, no después (revisión de Codex en #44).
 - Los valores que acepta Rust son enteros, texto y nulo. Un número con decimales se rechaza antes de llegar a SQLite (reglas 1 y 2).
 - Se quita `tauri-plugin-sql` (Rust y JS) y sus permisos.
 
 Pros:
 - ✅ **La regla 8 se cumple por cómo está hecho:** una llamada es una transacción. No existe una transacción "abierta" entre dos llamadas que una recarga pueda dejar colgada.
 - ✅ La lógica sigue en `core` y el SQL sigue en Drizzle: un solo lugar (ADR 0004, regla 7). Rust queda chico (unas 100 líneas) y sin reglas de negocio.
-- ✅ La ruta de la base la fija Rust (resuelve el comentario de #25). Las lecturas no pueden escribir. Los enteros llegan exactos.
-- ✅ Las instalaciones existentes siguen andando: Rust usa el mismo migrador de sqlx que el plugin y la misma tabla `_sqlx_migrations`, así que no vuelve a correr migraciones ya aplicadas.
+- ✅ La ruta de la base la fija Rust (resuelve el comentario de #25) y el autorizador impide abrir o crear otros archivos desde el SQL. Las lecturas no modifican la base. Los enteros llegan exactos.
+- ✅ Las instalaciones existentes pueden seguir andando si se cumple el contrato de migraciones de abajo (Consecuencias).
 
 Contras:
 - ❌ Código propio en Rust en lugar del plugin oficial. Es un cambio de stack (por eso este ADR) y queda a nuestro cargo mantenerlo, aunque es poco.
-- ❌ **El canal de escritura todavía acepta cualquier SQL:** un script inyectado podría mandar un `DELETE` por `db_transaction`. Hoy se acepta por la CSP y porque no hay contenido remoto. El siguiente paso (abajo) lo cierra.
+- ❌ **El canal de escritura todavía acepta cualquier escritura sobre la base:** no puede cerrar la transacción ni tocar otros archivos, pero un script inyectado o un error nuestro podría mandar un `DELETE`, un `UPDATE` de un registro histórico o un `INSERT OR REPLACE` por `db_transaction`. Hoy se acepta por la CSP y porque no hay contenido remoto. El siguiente paso (abajo) lo cierra.
 - ❌ No se puede leer en medio de la transacción: la interfaz lee primero, `core` arma la venta completa y después se guarda de una vez. Para una venta es lo natural. Si algún día hace falta "leer y escribir" en una sola transacción (por ejemplo, numerar tickets sin huecos), ese caso puntual tendrá su comando propio al estilo de la opción A.
 
 ## Decisión
 
 **Opción C.** Rust abre la base en una ruta fija y expone solo `db_select` (conexión de solo lectura) y `db_transaction` (una llamada = una transacción en la única conexión de escritura). Se deja de usar el plugin `sql`.
 
-**Paso siguiente, en su propio issue:** un *autorizador* de SQLite (`sqlite3_set_authorizer`) en la conexión de escritura, que rechace `DELETE`, `DROP`, `ALTER`, `ATTACH`/`DETACH` y los `PRAGMA` que cambian cosas. Así las reglas 3 (el stock no se escribe a mano) y 6 (nada se borra) se cumplen en la conexión misma, venga el SQL de donde venga. Las migraciones corren en otra conexión, sin autorizador. Va aparte porque sqlx no lo trae: hay que llamar a la librería de SQLite directamente (código `unsafe`) y necesita sus propias pruebas.
+**Desde el primer día, en los dos canales:** el autorizador mínimo de arriba (control de transacción, `ATTACH`/`DETACH`; en lectura, por lo mismo, `VACUUM INTO`). Con sus pruebas: cierre anticipado, varias sentencias en un texto, savepoints, `ATTACH` y `VACUUM INTO`.
+
+**Paso siguiente, en su propio issue:** una política por operación y por tabla en la conexión de escritura. Negar solo `SQLITE_DELETE` **no alcanza** para las reglas 3 y 6: `INSERT OR REPLACE` (y un `ON CONFLICT … DO UPDATE`) sustituye filas sin pedir permiso de `DELETE`, y un `UPDATE` puede cambiar un registro que debe conservar su historia. Ese issue define qué tablas son de solo inserción (ventas, líneas, pagos, movimientos de stock), cuáles admiten `UPDATE` y de qué columnas, y niega `DELETE`, `DROP`, `ALTER` y los `PRAGMA` que cambian cosas. Su criterio de aceptación incluye pruebas de sustitución con `REPLACE`/upsert y de modificación de registros históricos. Las migraciones corren en otra conexión, sin autorizador.
 
 ## Permisos de Tauri propuestos
 
@@ -74,8 +77,8 @@ Contras:
 
 | Permiso | Qué permite | Qué queda de riesgo |
 | --- | --- | --- |
-| `allow-db-select` | Leer la base de Mostrador Libre | Nada de escritura. `ATTACH` de otro archivo en solo lectura, hasta que llegue el autorizador |
-| `allow-db-transaction` | Escribir, siempre entero o nada | SQL libre hasta que llegue el autorizador |
+| `allow-db-select` | Leer la base de Mostrador Libre | No modifica la base ni abre otros archivos (`ATTACH`, `VACUUM INTO`) gracias al autorizador. Puede leer todas las tablas |
+| `allow-db-transaction` | Escribir, siempre entero o nada | No controla la transacción ni sale del archivo. Hasta el paso siguiente, cualquier `INSERT`/`UPDATE`/`DELETE`/`REPLACE` sobre la base |
 
 ## Prueba de concepto
 
@@ -84,14 +87,25 @@ Contras:
 1. **Venta con 3 líneas y falla en la 2.ª** (cantidad 0, que el `CHECK` rechaza): con `run_transaction` (el corazón de `db_transaction`) no queda ni el encabezado ni ninguna línea. Después, la misma venta corregida se guarda entera.
 2. **`BEGIN` y `ROLLBACK` por separado en un pool** (lo que hace hoy `db.transaction` con el plugin): el encabezado queda guardado aunque la venta falló.
 3. **Conexión de solo lectura:** lee bien y rechaza `INSERT`, `UPDATE`, `DELETE` y `DROP`.
+4. **El SQL recibido no puede cerrar la transacción:** `COMMIT`, `END` o `ROLLBACK` en el medio, `SAVEPOINT`/`RELEASE`, un `COMMIT` dentro de un texto con varias sentencias y `ATTACH` se rechazan y no queda nada guardado. Después, una venta normal se guarda entera.
+5. **El canal de lectura no copia ni adjunta otros archivos:** `VACUUM INTO`, `ATTACH` y `BEGIN` se rechazan y no se crea ninguna copia.
 
 ## Consecuencias
 
 - Implementación, en issues separados y en este orden:
-  1. Módulo `db` en Rust: abrir en ruta fija, migraciones, los dos grupos de conexiones y los dos comandos. Quitar el plugin `sql`. En la interfaz, `apps/app/src/db/database.ts` pasa a llamar a los comandos (`SqlDriver` sobre `invoke`), y lo que hoy hace `configureSqlite` (WAL y claves foráneas) pasa a las opciones de conexión en Rust.
+  1. Módulo `db` en Rust: abrir en ruta fija, migraciones (con el contrato de abajo), los dos grupos de conexiones, los dos comandos y el autorizador mínimo en ambos canales. Quitar el plugin `sql`. En la interfaz, `apps/app/src/db/database.ts` pasa a llamar a los comandos (`SqlDriver` sobre `invoke`), y lo que hoy hace `configureSqlite` (WAL y claves foráneas) pasa a las opciones de conexión en Rust.
   2. Guardar la venta con `db.batch([...])` → `db_transaction`.
-  3. El autorizador de la conexión de escritura.
+  3. La política por operación y tabla de la conexión de escritura (reglas 3 y 6).
 - Al implementarse, AGENTS.md cambia la fila del stack "SQLite en el dispositivo, vía el plugin oficial `sql` de Tauri" por "SQLite en el dispositivo, vía sqlx desde Rust (ADR 0007)".
+- **Contrato de migraciones** (requisito verificable del paso 1). Se conserva:
+  - el archivo `app_config_dir()/mostrador-libre.db`;
+  - las versiones **1, 2 y 3** registradas hoy en `lib.rs`, con los mismos bytes de SQL (sqlx guarda su checksum en `_sqlx_migrations`).
+
+  Los prefijos de Drizzle (`0000`, `0001`, `0002`) **no** son las versiones: el migrador nuevo usa la misma correspondencia que hoy (`0000` → 1, …), y compartir el nombre de la tabla no basta. La prueba de aceptación:
+  1. abre una base temporal creada por el plugin actual, con datos;
+  2. la migra con el acceso nuevo;
+  3. la reabre sin reaplicar migraciones;
+  4. comprueba que una migración fallida revierte sus cambios y no deja habilitar la app.
 - `db.transaction` de Drizzle no se usa nunca en la app; las escrituras de varias filas van con `db.batch`.
 - Las pruebas de Rust pasan a correr en CI.
 
