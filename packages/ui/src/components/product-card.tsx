@@ -7,6 +7,7 @@ export type ProductCardProps = Omit<ComponentProps<"button">, "children"> & {
   unit: string;
   code?: string;
   illustration?: ReactNode;
+  readOnly?: boolean;
 };
 
 // Recibe el precio ya formateado: la UI no calcula ni convierte dinero.
@@ -16,11 +17,12 @@ export function ProductCard({
   unit,
   code,
   illustration,
+  readOnly = false,
   className,
   ...props
 }: ProductCardProps) {
-  return (
-    <button type="button" className={cn("ml-product", className)} {...props}>
+  const content = (
+    <>
       <span className="ml-product-illustration" aria-hidden="true">
         {illustration ?? name.slice(0, 1)}
       </span>
@@ -30,6 +32,14 @@ export function ProductCard({
         <strong>{price}</strong>
         <span>{unit}</span>
       </span>
+    </>
+  );
+  if (readOnly) {
+    return <article className={cn("ml-product ml-product-readonly", className)}>{content}</article>;
+  }
+  return (
+    <button type="button" className={cn("ml-product", className)} {...props}>
+      {content}
     </button>
   );
 }
