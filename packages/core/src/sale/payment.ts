@@ -34,6 +34,11 @@ export interface PaymentInput {
   readonly exchangeRate?: ExchangeRate | null | undefined;
 }
 
+/** ¿Son la misma tasa? Mismo sentido y mismo valor (la fecha puede variar). */
+export function sameRate(a: ExchangeRate, b: ExchangeRate): boolean {
+  return a.from === b.from && a.to === b.to && a.rate === b.rate;
+}
+
 /** ¿La tasa une exactamente estas dos monedas (en cualquier sentido)? */
 export function rateLinks(rate: ExchangeRate, a: CurrencyCode, b: CurrencyCode): boolean {
   return (rate.from === a && rate.to === b) || (rate.from === b && rate.to === a);
@@ -53,7 +58,11 @@ export function payment(input: PaymentInput): Payment {
       `La tasa ${rate.from}→${rate.to} no sirve para un pago en ${input.amount.currency}`,
     );
   }
-  return Object.freeze({ method: input.method, amount: input.amount, exchangeRate: rate });
+  return Object.freeze({
+    method: input.method,
+    amount: Object.freeze({ ...input.amount }),
+    exchangeRate: rate ? Object.freeze({ ...rate }) : null,
+  });
 }
 
 /**

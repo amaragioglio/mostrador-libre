@@ -4,7 +4,7 @@ import { convert, type ExchangeRate } from "../money/exchange-rate";
 import { compare, type Money, money, subtract, sum } from "../money/money";
 import { type Cart, type CartLine, cartTotal } from "./cart";
 import { SaleError } from "./errors";
-import { type Payment, paymentValue, rateLinks } from "./payment";
+import { type Payment, paymentValue, rateLinks, sameRate } from "./payment";
 
 /** Vuelto: siempre en efectivo, en la moneda que eligió el cajero. */
 export interface Change {
@@ -93,8 +93,23 @@ function computeChange(
       `La tasa ${rate.from}→${rate.to} no convierte ${total.currency} a ${changeCurrency}`,
     );
   }
+  // Los pagos en la moneda del vuelto se cuentan tal cual; eso solo es justo si
+  // se valoraron con la misma tasa que el vuelto. Con otra tasa, el cliente
+  // podría llevarse más de lo que pagó de más.
+  const mismatch = payments.find(
+    (p) =>
+      p.amount.currency === changeCurrency && p.exchangeRate && !sameRate(p.exchangeRate, rate),
+  );
+  if (mismatch) {
+    throw new SaleError(
+      "RATE_MISMATCH",
+      `El vuelto en ${changeCurrency} usa una tasa distinta a la del pago en ${changeCurrency}`,
+    );
+  }
   const amount = changeInOtherCurrency(total, payments, rate, changeCurrency);
-  return amount.minor > 0 ? Object.freeze({ amount, exchangeRate: rate }) : null;
+  return amount.minor > 0
+    ? Object.freeze({ amount, exchangeRate: Object.freeze({ ...rate }) })
+    : null;
 }
 
 /**

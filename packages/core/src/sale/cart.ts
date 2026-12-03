@@ -94,8 +94,9 @@ export function addLine(cart: Cart, input: AddLineInput): Cart {
     id: input.id,
     productId: input.product.id,
     productName: input.product.name,
-    quantity: input.quantity,
-    unitPrice: input.product.price,
+    // Copias congeladas: si quien llama cambia sus objetos después, la línea no cambia.
+    quantity: Object.freeze({ ...input.quantity }),
+    unitPrice: Object.freeze({ ...input.product.price }),
   });
   assertLineFitsCart(cart, line);
   return freezeCart(cart.currency, [...cart.lines, line]);
@@ -120,7 +121,7 @@ export function changeLineQuantity(cart: Cart, lineId: string, qty: Quantity): C
     );
   }
   assertValidQuantity(qty);
-  const updated: CartLine = Object.freeze({ ...current, quantity: qty });
+  const updated: CartLine = Object.freeze({ ...current, quantity: Object.freeze({ ...qty }) });
   return freezeCart(
     cart.currency,
     cart.lines.map((line, i) => (i === index ? updated : line)),

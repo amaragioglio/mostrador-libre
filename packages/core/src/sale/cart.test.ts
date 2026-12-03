@@ -123,6 +123,25 @@ describe("carrito", () => {
   });
 });
 
+describe("carrito: precio congelado de verdad (revisión de Codex en #43)", () => {
+  it("cambiar los objetos del llamador después no cambia la línea", () => {
+    const price = { minor: 1000, currency: "VES" as const };
+    const product = { id: "p", name: "Pan", saleUnit: "unit", price } as const;
+    const qty = { ...wholeQuantity(1, "unit") };
+    let cart = addLine(emptyCart("VES"), { id: "l1", product, quantity: qty });
+    price.minor = 2000;
+    (qty as { milli: number }).milli = 5000;
+    expect(cartTotal(cart)).toEqual(money(1000, "VES"));
+
+    const newQty = { ...wholeQuantity(2, "unit") };
+    cart = changeLineQuantity(cart, "l1", newQty);
+    (newQty as { milli: number }).milli = 9000;
+    expect(cartTotal(cart)).toEqual(money(2000, "VES"));
+    expect(Object.isFrozen(cart.lines[0]?.unitPrice)).toBe(true);
+    expect(Object.isFrozen(cart.lines[0]?.quantity)).toBe(true);
+  });
+});
+
 describe("cartSchema", () => {
   const stored = {
     currency: "USD",

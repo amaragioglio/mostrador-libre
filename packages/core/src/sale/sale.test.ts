@@ -57,7 +57,7 @@ describe("closeSale", () => {
       cashUsd(600),
     ]);
     expect(sale.paid).toEqual(money(1000, "USD"));
-    expect(sale.payments[0]?.exchangeRate).toBe(usdVes);
+    expect(sale.payments[0]?.exchangeRate).toEqual(usdVes);
     expect(sale.change).toBeNull();
   });
 
@@ -188,6 +188,68 @@ describe("closeSale", () => {
     });
     expect(sale.change?.amount.minor).toBeGreaterThan(0);
     expect(sale.change?.amount).toEqual(money(63, "VES"));
+  });
+});
+
+describe("closeSale: tasas del vuelto (revisión de Codex en #43)", () => {
+  const arepa = {
+    id: "p-arepa",
+    name: "Harina de maíz",
+    saleUnit: "unit",
+    price: money(36500, "VES"),
+  } as const;
+  const vesCart = () =>
+    addLine(emptyCart("VES"), { id: "l1", product: arepa, quantity: wholeQuantity(1, "unit") });
+  const mixed = () => [
+    payment({ method: "mobile_payment", amount: money(18250, "VES") }),
+    payment({ method: "cash", amount: money(1000, "USD"), exchangeRate: usdVes }),
+  ];
+
+  it("con la misma tasa devuelve lo justo: 365 Bs, paga 182,50 Bs + 10 USD → 5 USD", () => {
+    const sale = closeSale(vesCart(), mixed(), {
+      changeCurrency: "USD",
+      changeExchangeRate: usdVes,
+    });
+    expect(sale.change).toEqual({ amount: money(500, "USD"), exchangeRate: usdVes });
+  });
+
+  it("rechaza un vuelto con otra tasa que la del pago en esa moneda", () => {
+    const otherRate = exchangeRate({
+      from: "USD",
+      to: "VES",
+      rate: "73",
+      effectiveAt: "2026-12-01",
+    });
+    expect(() =>
+      closeSale(vesCart(), mixed(), { changeCurrency: "USD", changeExchangeRate: otherRate }),
+    ).toThrow(expect.objectContaining({ code: "RATE_MISMATCH" }));
+  });
+
+  it("rechaza pagos en la moneda del vuelto con tasas distintas entre sí", () => {
+    const otherRate = exchangeRate({
+      from: "USD",
+      to: "VES",
+      rate: "40",
+      effectiveAt: "2026-12-01",
+    });
+    const payments = [
+      payment({ method: "cash", amount: money(500, "USD"), exchangeRate: usdVes }),
+      payment({ method: "cash", amount: money(500, "USD"), exchangeRate: otherRate }),
+    ];
+    expect(() =>
+      closeSale(vesCart(), payments, { changeCurrency: "USD", changeExchangeRate: usdVes }),
+    ).toThrow(expect.objectContaining({ code: "RATE_MISMATCH" }));
+  });
+
+  it("el pago guarda copias: cambiar los objetos originales no cambia la venta", () => {
+    const amount = { minor: 1000, currency: "USD" as const };
+    const rate = { ...usdVes };
+    const p = payment({ method: "cash", amount, exchangeRate: rate });
+    amount.minor = 99;
+    (rate as { rate: string }).rate = "1";
+    expect(p.amount).toEqual(money(1000, "USD"));
+    expect(p.exchangeRate).toEqual(usdVes);
+    expect(Object.isFrozen(p.amount)).toBe(true);
   });
 });
 
