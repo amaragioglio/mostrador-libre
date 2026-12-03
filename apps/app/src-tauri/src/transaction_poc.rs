@@ -23,10 +23,14 @@
 use std::ffi::{c_char, c_int, c_void};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender};
+use std::sync::{Arc, Mutex};
 
 use libsqlite3_sys as ffi;
+use sqlx::pool::PoolConnection;
 use sqlx::sqlite::{
-    SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePool, SqlitePoolOptions,
+    Sqlite, SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePool,
+    SqlitePoolOptions,
 };
 use sqlx::{Connection, Executor};
 
@@ -47,11 +51,13 @@ struct Statement {
 /// un texto con varias). Mientras la bandera de la conexión está prendida,
 /// niega el control de transacciones y salir del archivo.
 ///
-/// El autorizador queda instalado para siempre y lo que cambia es la bandera,
-/// que se puede cambiar sin `await`. Así, si el futuro de `run_transaction`
-/// se cancela a mitad de camino, el `Drop` de [`Restricted`] la apaga en el acto
-/// y el `ROLLBACK` que encola el `Drop` de la transacción de sqlx no se rechaza
-/// (revisión de Codex en #44).
+/// Cada conexión de escritura tiene su propia bandera. Rust la prende antes de
+/// mandar el SQL recibido y la apaga **solo después de recibir el resultado de
+/// todas las sentencias**, o sea cuando el hilo de SQLite ya no tiene nada
+/// pendiente de la interfaz. Si el futuro se cancela, la bandera **no** se
+/// apaga: la conexión se cierra con la transacción abierta y SQLite la deshace
+/// al cerrar (revisión de Codex en #44: apagarla desde un `Drop` dejaba
+/// ejecutar sin protección un `COMMIT` ya encolado).
 unsafe extern "C" fn deny_control_and_files(
     user_data: *mut c_void,
     action: c_int,
@@ -62,6 +68,9 @@ unsafe extern "C" fn deny_control_and_files(
 ) -> c_int {
     // SAFETY: `user_data` apunta a un `AtomicBool` que vive tanto como la conexión.
     let restricted = unsafe { &*(user_data as *const AtomicBool) };
+    if action == ffi::SQLITE_TRANSACTION {
+        pause_point_for_tests(restricted);
+    }
     if !restricted.load(Ordering::SeqCst) {
         return ffi::SQLITE_OK;
     }
@@ -71,6 +80,31 @@ unsafe extern "C" fn deny_control_and_files(
         | ffi::SQLITE_ATTACH
         | ffi::SQLITE_DETACH => ffi::SQLITE_DENY,
         _ => ffi::SQLITE_OK,
+    }
+}
+
+/// Punto de pausa para la prueba de la carrera: si está armado para esta
+/// conexión y su bandera está prendida, el hilo de SQLite avisa que va a decidir
+/// sobre una sentencia de transacción de la interfaz y espera a que la prueba
+/// cancele el futuro. Desarmado, no hace nada.
+type Pause = (usize, SyncSender<()>, Receiver<()>);
+static PAUSE: Mutex<Option<Pause>> = Mutex::new(None);
+
+fn pause_point_for_tests(restricted: &AtomicBool) {
+    if !restricted.load(Ordering::SeqCst) {
+        return;
+    }
+    let key = restricted as *const AtomicBool as usize;
+    let armed = PAUSE
+        .lock()
+        .map(|mut pause| match pause.as_ref() {
+            Some((target, _, _)) if *target == key => pause.take(),
+            _ => None,
+        })
+        .unwrap_or(None);
+    if let Some((_, reached, resume)) = armed {
+        let _ = reached.send(());
+        let _ = resume.recv();
     }
 }
 
@@ -99,39 +133,63 @@ static READ_ONLY_RESTRICTED: AtomicBool = AtomicBool::new(true);
 /// La única conexión de escritura y la bandera de su autorizador.
 struct Writer {
     pool: SqlitePool,
-    restricted: &'static AtomicBool,
+    /// Bandera de la conexión viva. El pool tiene una sola conexión: cada vez
+    /// que abre una nueva (por ejemplo, después de cerrar una cancelada), le
+    /// instala una bandera nueva, apagada, y la deja aquí.
+    current: Arc<Mutex<&'static AtomicBool>>,
 }
 
 impl Writer {
     async fn open(options: SqliteConnectOptions) -> Self {
-        // En la app hay un solo escritor; en las pruebas, uno por base temporal.
-        let restricted: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
+        static UNUSED: AtomicBool = AtomicBool::new(true);
+        let current = Arc::new(Mutex::new(&UNUSED));
+        let for_new_connections = Arc::clone(&current);
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .after_connect(move |conn, _| {
-                Box::pin(async move { install_authorizer(conn, restricted).await })
+                let current = Arc::clone(&for_new_connections);
+                Box::pin(async move {
+                    // Una bandera por conexión. En la PoC se "pierde" (son bytes);
+                    // la implementación la guarda junto a la conexión.
+                    let flag: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
+                    install_authorizer(conn, flag).await?;
+                    *current.lock().expect("bandera envenenada") = flag;
+                    Ok(())
+                })
             })
             .connect_with(options)
             .await
             .expect("no se pudo abrir el escritor");
-        Self { pool, restricted }
+        Self { pool, current }
+    }
+
+    fn flag(&self) -> &'static AtomicBool {
+        *self.current.lock().expect("bandera envenenada")
     }
 }
 
-/// Prende la bandera y la apaga al soltarse, también si se cancela el futuro.
-struct Restricted(&'static AtomicBool);
+/// La conexión de escritura mientras dura una transacción. Si se suelta sin
+/// llegar al final (futuro cancelado o error al cerrar), la conexión se cierra
+/// en vez de volver al pool: SQLite deshace lo que estuviera abierto, y lo que
+/// quedara encolado corre antes del cierre, todavía con la bandera prendida.
+struct Lease(Option<PoolConnection<Sqlite>>);
 
-impl Restricted {
-    fn on(flag: &'static AtomicBool) -> Self {
-        flag.store(true, Ordering::SeqCst);
-        Self(flag)
-    }
-}
-
-impl Drop for Restricted {
+impl Drop for Lease {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
+        if let Some(conn) = self.0.as_mut() {
+            conn.close_on_drop();
+        }
     }
+}
+
+/// Las sentencias de control de Rust no se guardan en la caché de sqlx: una
+/// sentencia preparada sin la bandera no puede reaparecer para la interfaz.
+async fn control(conn: &mut SqliteConnection, sql: &'static str) -> Result<(), sqlx::Error> {
+    sqlx::query(sql)
+        .persistent(false)
+        .execute(conn)
+        .await
+        .map(|_| ())
 }
 
 /// El corazón de la opción elegida: todas las sentencias en una transacción,
@@ -139,21 +197,19 @@ impl Drop for Restricted {
 /// Rust abre y cierra la transacción; el SQL recibido corre con la bandera
 /// prendida, así que no puede cerrarla antes de tiempo.
 async fn run_transaction(writer: &Writer, statements: &[Statement]) -> Result<(), sqlx::Error> {
-    // `begin` toma UNA conexión del pool y la retiene hasta commit o rollback:
-    // todas las sentencias de abajo van por esa misma conexión.
-    let mut tx = writer.pool.begin().await?;
-    // Declarada después de `tx`: si el futuro se cancela, se suelta antes que
-    // `tx`, y el ROLLBACK automático de sqlx corre con la bandera apagada.
-    let restricted = Restricted::on(writer.restricted);
-    let result = run_statements(&mut tx, statements).await;
-    drop(restricted);
-    match result {
-        Ok(()) => tx.commit().await,
-        Err(error) => {
-            tx.rollback().await?;
-            Err(error)
-        }
-    }
+    let mut lease = Lease(Some(writer.pool.acquire().await?));
+    let flag = writer.flag();
+    let conn = lease.0.as_mut().expect("recién tomada");
+    control(conn, "BEGIN IMMEDIATE").await?;
+    flag.store(true, Ordering::SeqCst);
+    let result = run_statements(conn, statements).await;
+    // Llegar aquí quiere decir que SQLite ya devolvió el resultado de todo el
+    // SQL recibido: apagar la bandera no le abre la puerta a nada pendiente.
+    flag.store(false, Ordering::SeqCst);
+    control(conn, if result.is_ok() { "COMMIT" } else { "ROLLBACK" }).await?;
+    // Terminó bien: la conexión vuelve al pool en vez de cerrarse.
+    drop(lease.0.take());
+    result
 }
 
 async fn run_statements(
@@ -168,7 +224,8 @@ async fn run_statements(
                 Param::Text(value) => query.bind(*value),
             };
         }
-        query.execute(&mut *conn).await?;
+        // Sin caché: cada sentencia de la interfaz pasa por el autorizador.
+        query.persistent(false).execute(&mut *conn).await?;
     }
     Ok(())
 }
@@ -509,10 +566,6 @@ fn a_cancelled_transaction_rolls_back_and_frees_the_writer() {
             cancelled.is_err(),
             "la transacción debía cancelarse a mitad de camino"
         );
-        assert!(
-            !writer.restricted.load(Ordering::SeqCst),
-            "la bandera quedó prendida"
-        );
 
         // El ROLLBACK automático corrió: el mismo escritor guarda una venta normal
         // con el mismo id, y queda solo esa.
@@ -531,6 +584,56 @@ fn a_cancelled_transaction_rolls_back_and_frees_the_writer() {
             .unwrap();
         assert_eq!(total, 4_150);
         reader.close().await.unwrap();
+        writer.pool.close().await;
+    });
+}
+
+#[test]
+fn a_commit_queued_before_cancelling_never_runs_unprotected() {
+    tauri::async_runtime::block_on(async {
+        let db = TempDatabase::new();
+        let writer = Writer::open(db.options()).await;
+        writer.pool.execute(SCHEMA).await.unwrap();
+
+        // El hilo de SQLite se detiene justo antes de decidir sobre el COMMIT
+        // de la interfaz, con el encabezado ya escrito en la transacción.
+        let (reached_tx, reached_rx) = std::sync::mpsc::sync_channel(0);
+        let (resume_tx, resume_rx) = std::sync::mpsc::sync_channel(0);
+        let key = writer.flag() as *const AtomicBool as usize;
+        *PAUSE.lock().unwrap() = Some((key, reached_tx, resume_rx));
+
+        let statements = vec![sale_header(), raw("COMMIT")];
+        let mut pending = Box::pin(run_transaction(&writer, &statements));
+        let reached = tokio::task::spawn_blocking(move || reached_rx.recv());
+        // Espera la pausa sin dejar de mover el futuro (sin `tokio::select!`,
+        // para no sumar crates).
+        let mut reached = reached;
+        std::future::poll_fn(|cx| {
+            use std::future::Future;
+            use std::task::Poll;
+            if let Poll::Ready(result) = pending.as_mut().poll(cx) {
+                panic!("terminó antes de la pausa: {result:?}");
+            }
+            match std::pin::Pin::new(&mut reached).poll(cx) {
+                Poll::Ready(signal) => Poll::Ready(signal.unwrap().unwrap()),
+                Poll::Pending => Poll::Pending,
+            }
+        })
+        .await; // Se cancela con el COMMIT ya en manos del hilo de SQLite, y después
+                // se lo deja seguir: tiene que decidir con la protección prendida.
+        drop(pending);
+        resume_tx.send(()).unwrap();
+
+        // El escritor se recupera: la misma venta (mismo id) se guarda entera.
+        run_transaction(&writer, &sale_with_three_lines(false))
+            .await
+            .expect("el escritor quedó trabado después de la cancelación");
+        assert_eq!(
+            count(&writer.pool, "sales").await,
+            1,
+            "el COMMIT de la interfaz guardó el encabezado"
+        );
+        assert_eq!(count(&writer.pool, "sale_lines").await, 3);
         writer.pool.close().await;
     });
 }

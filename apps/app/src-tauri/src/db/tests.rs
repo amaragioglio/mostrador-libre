@@ -6,6 +6,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::{json, Value};
 
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::{Receiver, SyncSender};
+use std::sync::Mutex;
+
 use sqlx::{Connection, Executor, SqliteConnection};
 
 use super::{first_keyword, ready, Database, DatabaseState, MigrationSpec, Statement, MIGRATIONS};
@@ -333,15 +337,16 @@ fn a_cancelled_transaction_rolls_back_and_frees_the_writer() {
         )
         .await;
         assert!(cancelled.is_err(), "la transacción debía cancelarse a mitad de camino");
-        assert!(
-            !db.writer_restricted.load(std::sync::atomic::Ordering::SeqCst),
-            "la bandera quedó prendida"
-        );
 
-        // El ROLLBACK automático corrió: el mismo escritor guarda el mismo id.
+        // La conexión cancelada se cerró y SQLite deshizo la transacción: el
+        // escritor guarda el mismo id, en una conexión nueva con su bandera apagada.
         db.transaction(&[product("p1", json!(500))])
             .await
             .expect("el escritor quedó trabado después de la cancelación");
+        assert!(
+            !db.current_writer_flag().load(Ordering::SeqCst),
+            "la bandera de la conexión nueva quedó prendida"
+        );
         let rows = db.select("select price_minor from products", &[]).await.unwrap();
         assert_eq!(rows, vec![vec![json!(500)]]);
         db.close().await;
@@ -559,5 +564,84 @@ fn a_failed_migration_rolls_back_and_the_app_does_not_open() {
             .unwrap();
         assert_eq!(products, 1);
         conn.close().await.unwrap();
+    });
+}
+
+/// Punto de pausa para la prueba de la carrera: si está armado para la bandera
+/// de esta conexión y está prendida, el hilo de SQLite avisa que va a decidir
+/// sobre una sentencia de transacción de la interfaz y espera a que la prueba
+/// cancele la llamada. Desarmado, no hace nada.
+type Pause = (usize, SyncSender<()>, Receiver<()>);
+static PAUSE: Mutex<Option<Pause>> = Mutex::new(None);
+
+pub(super) fn pause_point(restricted: &AtomicBool) {
+    if !restricted.load(Ordering::SeqCst) {
+        return;
+    }
+    let key = restricted as *const AtomicBool as usize;
+    let armed = PAUSE
+        .lock()
+        .map(|mut pause| match pause.as_ref() {
+            Some((target, _, _)) if *target == key => pause.take(),
+            _ => None,
+        })
+        .unwrap_or(None);
+    if let Some((_, reached, resume)) = armed {
+        let _ = reached.send(());
+        let _ = resume.recv();
+    }
+}
+
+#[test]
+fn a_commit_queued_before_cancelling_never_runs_unprotected() {
+    block_on(async {
+        let dir = TempDir::new();
+        let db = Database::open(&dir.database()).await.unwrap();
+        // Asegura que la conexión de escritura existe para conocer su bandera.
+        db.transaction(&[product("p0", json!(1))]).await.unwrap();
+
+        // El hilo de SQLite se detiene justo antes de decidir sobre el COMMIT
+        // de la interfaz, con el producto ya escrito en la transacción.
+        let (reached_tx, reached_rx) = std::sync::mpsc::sync_channel(0);
+        let (resume_tx, resume_rx) = std::sync::mpsc::sync_channel(0);
+        let key = db.current_writer_flag() as *const AtomicBool as usize;
+        *PAUSE.lock().unwrap() = Some((key, reached_tx, resume_rx));
+
+        let statements = [product("p1", json!(1250)), statement("COMMIT", json!([]))];
+        let mut pending = Box::pin(db.transaction(&statements));
+        let mut reached = tokio::task::spawn_blocking(move || reached_rx.recv());
+        // Mueve el futuro hasta la pausa (sin `tokio::select!`, para no sumar crates).
+        std::future::poll_fn(|cx| {
+            use std::future::Future;
+            use std::task::Poll;
+            if let Poll::Ready(result) = pending.as_mut().poll(cx) {
+                panic!("terminó antes de la pausa: {result:?}");
+            }
+            match std::pin::Pin::new(&mut reached).poll(cx) {
+                Poll::Ready(signal) => Poll::Ready(signal.unwrap().unwrap()),
+                Poll::Pending => Poll::Pending,
+            }
+        })
+        .await;
+        // Se cancela con el COMMIT ya en manos del hilo de SQLite, y después se
+        // lo deja seguir: tiene que decidir con la protección prendida.
+        drop(pending);
+        resume_tx.send(()).unwrap();
+
+        // El escritor se recupera y el COMMIT de la interfaz no guardó nada:
+        // el mismo id entra ahora, con su precio.
+        db.transaction(&[product("p1", json!(500))])
+            .await
+            .expect("el escritor quedó trabado después de la cancelación");
+        let rows = db
+            .select("select id, price_minor from products order by id", &[])
+            .await
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![vec![json!("p0"), json!(1)], vec![json!("p1"), json!(500)]],
+            "el COMMIT de la interfaz guardó el producto"
+        );
+        db.close().await;
     });
 }

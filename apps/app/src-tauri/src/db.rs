@@ -13,9 +13,13 @@
 //! *autorizador* de SQLite que revisa cada sentencia al prepararla (también
 //! cada una de un texto con varias) y niega `BEGIN`, `COMMIT`/`END`,
 //! `ROLLBACK`, `SAVEPOINT`/`RELEASE`, `ATTACH` y `DETACH`. En lectura está
-//! siempre prendido, lo que también bloquea `VACUUM INTO`. En escritura se
-//! prende solo mientras corre el SQL recibido, con una bandera que se cambia
-//! sin `await`.
+//! siempre prendido, lo que también bloquea `VACUUM INTO`. En escritura cada
+//! conexión tiene su bandera: se prende antes de mandar el SQL recibido y se
+//! apaga **solo después de recibir el resultado de todo ese SQL**. Si la
+//! llamada se cancela a mitad de camino, la bandera queda prendida y la
+//! conexión se cierra: lo que quedara encolado en el hilo de SQLite corre
+//! protegido y SQLite deshace la transacción al cerrar (revisión de Codex en
+//! #44).
 //!
 //! Aquí no hay reglas de negocio: el SQL lo arma Drizzle en TypeScript después
 //! de validar con Zod en `core`.
@@ -24,15 +28,17 @@ use std::borrow::Cow;
 use std::ffi::{c_char, c_int, c_void};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use libsqlite3_sys as ffi;
 
 use serde::Deserialize;
 use serde_json::{Number, Value};
+use sqlx::pool::PoolConnection;
 use sqlx::migrate::{Migration, MigrationSource, MigrationType, Migrator};
 use sqlx::sqlite::{
-    SqliteArguments, SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePool,
+    Sqlite, SqliteArguments, SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePool,
     SqlitePoolOptions, SqliteRow,
 };
 use sqlx::{Column, Row, TypeInfo, ValueRef};
@@ -189,6 +195,10 @@ unsafe extern "C" fn deny_control_and_files(
 ) -> c_int {
     // SAFETY: `user_data` apunta a un `AtomicBool` `'static` (ver `install_authorizer`).
     let restricted = unsafe { &*(user_data as *const AtomicBool) };
+    #[cfg(test)]
+    if action == ffi::SQLITE_TRANSACTION {
+        tests::pause_point(restricted);
+    }
     if !restricted.load(Ordering::SeqCst) {
         return ffi::SQLITE_OK;
     }
@@ -222,20 +232,30 @@ async fn install_authorizer(
 /// Las conexiones de lectura: el autorizador siempre prendido.
 static READERS_RESTRICTED: AtomicBool = AtomicBool::new(true);
 
-/// Prende la bandera y la apaga al soltarse, también si se cancela el futuro.
-struct Restricted(&'static AtomicBool);
+/// La conexión de escritura mientras dura una transacción. Si se suelta sin
+/// llegar al final (llamada cancelada o error al cerrar), la conexión se cierra
+/// en vez de volver al pool: lo que quedara encolado corre antes del cierre,
+/// todavía con la bandera prendida, y SQLite deshace la transacción abierta.
+/// El pool abre después una conexión nueva, con su bandera apagada.
+struct Lease(Option<PoolConnection<Sqlite>>);
 
-impl Restricted {
-    fn on(flag: &'static AtomicBool) -> Self {
-        flag.store(true, Ordering::SeqCst);
-        Self(flag)
+impl Drop for Lease {
+    fn drop(&mut self) {
+        if let Some(conn) = self.0.as_mut() {
+            conn.close_on_drop();
+        }
     }
 }
 
-impl Drop for Restricted {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
-    }
+/// `BEGIN IMMEDIATE`, `COMMIT` y `ROLLBACK` de Rust. No entran en la caché de
+/// sqlx: una sentencia preparada sin la bandera no puede reaparecer después.
+async fn control(conn: &mut SqliteConnection, sql: &'static str) -> Result<(), String> {
+    sqlx::query(sql)
+        .persistent(false)
+        .execute(conn)
+        .await
+        .map(|_| ())
+        .map_err(sql_error)
 }
 
 /// `db_select` solo corre consultas. La conexión de solo lectura rechaza las
@@ -324,7 +344,10 @@ async fn run_statements(
 ) -> Result<Vec<Vec<ResultRow>>, String> {
     let mut results = Vec::with_capacity(prepared.len());
     for (sql, params) in prepared {
+        // Sin caché: cada sentencia de la interfaz pasa por el autorizador con
+        // la bandera vigente.
         let rows = bind_all(sql, params)
+            .persistent(false)
             .fetch_all(&mut *conn)
             .await
             .map_err(sql_error)?;
@@ -337,8 +360,10 @@ async fn run_statements(
 pub struct Database {
     writer: SqlitePool,
     readers: SqlitePool,
-    /// Bandera del autorizador de la conexión de escritura.
-    writer_restricted: &'static AtomicBool,
+    /// Bandera de la conexión de escritura viva. El pool tiene una sola: cada
+    /// vez que abre una nueva (por ejemplo, después de cerrar una cancelada),
+    /// le instala una bandera nueva, apagada, y la deja aquí.
+    writer_flag: Arc<Mutex<&'static AtomicBool>>,
 }
 
 impl Database {
@@ -359,14 +384,23 @@ impl Database {
 
         // SQLite admite un solo escritor a la vez: con una conexión, las
         // escrituras quedan en fila sin candados en TypeScript.
-        // Una bandera por base abierta (en la app, una sola). Vive para siempre
-        // porque el autorizador la lee mientras exista la conexión.
-        let writer_restricted: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
+        static NOT_CONNECTED: AtomicBool = AtomicBool::new(true);
+        let writer_flag = Arc::new(Mutex::new(&NOT_CONNECTED));
+        let for_new_connections = Arc::clone(&writer_flag);
         let writer = SqlitePoolOptions::new()
             .min_connections(1)
             .max_connections(1)
             .after_connect(move |conn, _| {
-                Box::pin(async move { install_authorizer(conn, writer_restricted).await })
+                let current = Arc::clone(&for_new_connections);
+                Box::pin(async move {
+                    // Una bandera por conexión. Vive para siempre porque el
+                    // autorizador la lee mientras exista la conexión; se crea una
+                    // por cada conexión de escritura (en la práctica, muy pocas).
+                    let flag: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
+                    install_authorizer(conn, flag).await?;
+                    *current.lock().unwrap_or_else(|e| e.into_inner()) = flag;
+                    Ok(())
+                })
             })
             .connect_with(options.clone())
             .await
@@ -393,7 +427,7 @@ impl Database {
         let database = Self {
             writer,
             readers,
-            writer_restricted,
+            writer_flag,
         };
         database.verify_settings().await?;
         Ok(database)
@@ -443,25 +477,23 @@ impl Database {
             return Ok(Vec::new());
         }
 
-        // `begin` toma la única conexión de escritura y la retiene hasta el
-        // commit o el rollback.
-        let mut tx = self.writer.begin().await.map_err(sql_error)?;
-        // Declarada DESPUÉS de `tx`: si el futuro se cancela (se cierra la
-        // ventana), se suelta antes que `tx`, y el ROLLBACK automático de sqlx
-        // corre con la bandera apagada en vez de ser rechazado.
-        let restricted = Restricted::on(self.writer_restricted);
-        let result = run_statements(&mut tx, &prepared).await;
-        drop(restricted);
-        match result {
-            Ok(rows) => {
-                tx.commit().await.map_err(sql_error)?;
-                Ok(rows)
-            }
-            Err(error) => {
-                tx.rollback().await.map_err(sql_error)?;
-                Err(error)
-            }
-        }
+        let mut lease = Lease(Some(self.writer.acquire().await.map_err(sql_error)?));
+        let flag = self.current_writer_flag();
+        let conn = lease.0.as_mut().expect("recién tomada");
+        control(conn, "BEGIN IMMEDIATE").await?;
+        flag.store(true, Ordering::SeqCst);
+        let result = run_statements(conn, &prepared).await;
+        // Llegar aquí quiere decir que SQLite ya devolvió el resultado de todo
+        // el SQL recibido: apagar la bandera no le abre la puerta a nada pendiente.
+        flag.store(false, Ordering::SeqCst);
+        control(conn, if result.is_ok() { "COMMIT" } else { "ROLLBACK" }).await?;
+        // Terminó bien: la conexión vuelve al pool en vez de cerrarse.
+        drop(lease.0.take());
+        result
+    }
+
+    fn current_writer_flag(&self) -> &'static AtomicBool {
+        *self.writer_flag.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Cierra las conexiones (al salir de la app): SQLite vuelca el WAL al archivo.
