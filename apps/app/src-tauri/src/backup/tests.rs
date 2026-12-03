@@ -2,14 +2,16 @@
 //! temporales: crear datos, respaldar, romper, restaurar y comparar.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{ConnectOptions, Connection};
 
 use super::{classify, list, BackupKind, Backups, Day, KEEP_DAILY, KEEP_WEEKLY};
-use crate::db::{Database, Statement, DATABASE_FILE, MIGRATIONS};
+use crate::db::{Database, DatabaseState, Statement, DATABASE_FILE, MIGRATIONS};
 
 struct TempDir(PathBuf);
 
@@ -30,7 +32,7 @@ impl TempDir {
     }
 
     fn backups(&self) -> Backups {
-        Backups::new(self.0.join(super::BACKUP_DIR))
+        Backups::new(self.0.join(super::BACKUP_DIR), self.database())
     }
 }
 
@@ -49,6 +51,31 @@ fn statement(sql: &str, params: Value) -> Statement {
         sql: sql.into(),
         params: params.as_array().cloned().unwrap_or_default(),
     }
+}
+
+const INSERT_PRODUCT: &str = "insert into products (id, name, barcode, sale_unit, price_minor, currency, active, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+
+fn product(id: &str, barcode: Option<&str>) -> Statement {
+    statement(
+        INSERT_PRODUCT,
+        json!([
+            id,
+            format!("Producto {id}"),
+            barcode,
+            "unit",
+            1000,
+            "USD",
+            1,
+            1_000,
+            1_000
+        ]),
+    )
+}
+
+async fn product_ids(db: &Database) -> Vec<Vec<Value>> {
+    db.select("select id from products order by id", &[])
+        .await
+        .unwrap()
 }
 
 fn day(text: &str) -> Day {
@@ -129,7 +156,10 @@ fn create_data_back_up_break_restore_and_compare() {
             .is_err());
 
         // Paso 1: revisar. Todavía no cambia nada.
-        let check = backups.check_restore(&db, &backup.name).await.unwrap();
+        let check = backups
+            .check_restore(Some(&db), &backup.name)
+            .await
+            .unwrap();
         assert_eq!(check.backup, backup);
         assert_eq!(check.schema_version, MIGRATIONS.last().unwrap().0);
         assert!(db
@@ -138,7 +168,7 @@ fn create_data_back_up_break_restore_and_compare() {
             .is_err());
 
         // Paso 2: confirmar.
-        let result = backups.restore(&db, &check.token).await.unwrap();
+        let result = backups.restore(Some(&db), &check.token).await.unwrap();
         assert_eq!(result.restored, backup);
         assert_eq!(
             snapshot(&db).await,
@@ -152,6 +182,14 @@ fn create_data_back_up_break_restore_and_compare() {
             .expect("debía guardar la base de antes");
         assert!(previous.starts_with("antes-de-restaurar-"), "{previous}");
         assert!(backups.list().unwrap().iter().any(|b| b.name == previous));
+        assert!(!result.restart_required);
+        // Se guardó tal como estaba (sin la tabla borrada), así que no se
+        // puede restaurar: revisar la rechaza.
+        let error = backups
+            .check_restore(Some(&db), &previous)
+            .await
+            .unwrap_err();
+        assert!(error.contains("tablas o índices"), "{error}");
 
         // La app sigue funcionando: escribe y lee sobre lo restaurado.
         db.transaction(&[statement(
@@ -222,28 +260,43 @@ fn restoring_needs_the_confirmation_of_the_check() {
         break_data(&db).await;
 
         // Sin revisar antes, no restaura.
-        let error = backups.restore(&db, "cualquier-codigo").await.unwrap_err();
+        let error = backups
+            .restore(Some(&db), "cualquier-codigo")
+            .await
+            .unwrap_err();
         assert!(error.contains("confirmar"), "{error}");
 
         // Con un código equivocado, tampoco; y el bueno deja de servir.
-        let check = backups.check_restore(&db, &backup.name).await.unwrap();
-        assert!(backups.restore(&db, "otro-codigo").await.is_err());
-        assert!(backups.restore(&db, &check.token).await.is_err());
+        let check = backups
+            .check_restore(Some(&db), &backup.name)
+            .await
+            .unwrap();
+        assert!(backups.restore(Some(&db), "otro-codigo").await.is_err());
+        assert!(backups.restore(Some(&db), &check.token).await.is_err());
         assert!(db
             .select("select * from exchange_rates", &[])
             .await
             .is_err());
 
         // Un código se usa una sola vez.
-        let check = backups.check_restore(&db, &backup.name).await.unwrap();
-        backups.restore(&db, &check.token).await.unwrap();
-        assert!(backups.restore(&db, &check.token).await.is_err());
+        let check = backups
+            .check_restore(Some(&db), &backup.name)
+            .await
+            .unwrap();
+        backups.restore(Some(&db), &check.token).await.unwrap();
+        assert!(backups.restore(Some(&db), &check.token).await.is_err());
 
         // Revisar otro respaldo reemplaza el código anterior.
-        let first = backups.check_restore(&db, &backup.name).await.unwrap();
-        let second = backups.check_restore(&db, &backup.name).await.unwrap();
+        let first = backups
+            .check_restore(Some(&db), &backup.name)
+            .await
+            .unwrap();
+        let second = backups
+            .check_restore(Some(&db), &backup.name)
+            .await
+            .unwrap();
         assert_ne!(first.token, second.token);
-        assert!(backups.restore(&db, &first.token).await.is_err());
+        assert!(backups.restore(Some(&db), &first.token).await.is_err());
         db.close().await;
     });
 }
@@ -268,7 +321,7 @@ fn only_backups_of_the_folder_can_be_restored() {
             database.as_str(),
         ] {
             assert!(
-                backups.check_restore(&db, name).await.is_err(),
+                backups.check_restore(Some(&db), name).await.is_err(),
                 "aceptó {name}"
             );
         }
@@ -358,7 +411,13 @@ fn a_file_that_is_not_a_backup_of_the_app_is_rejected() {
         }
         plant(&backups, "diario-2026-11-07.db", &damaged);
 
+        // De esta app, con todas las migraciones registradas, pero sin una tabla.
+        let missing_table = backups.dir().join("diario-2026-11-08.db");
+        plant(&backups, "diario-2026-11-08.db", &good_bytes);
+        edit_copy(&missing_table, "drop table exchange_rates").await;
+
         for name in [
+            "diario-2026-11-08.db",
             "diario-2026-11-01.db",
             "diario-2026-11-02.db",
             "diario-2026-11-03.db",
@@ -367,20 +426,20 @@ fn a_file_that_is_not_a_backup_of_the_app_is_rejected() {
             "diario-2026-11-06.db",
             "diario-2026-11-07.db",
         ] {
-            let error = backups.check_restore(&db, name).await.unwrap_err();
+            let error = backups.check_restore(Some(&db), name).await.unwrap_err();
             assert!(
                 error.contains("no es un respaldo válido"),
                 "{name}: {error}"
             );
         }
         let newer_error = backups
-            .check_restore(&db, "diario-2026-11-05.db")
+            .check_restore(Some(&db), "diario-2026-11-05.db")
             .await
             .unwrap_err();
         assert!(newer_error.contains("más nueva"), "{newer_error}");
 
         // El bueno sí pasa.
-        backups.check_restore(&db, &good.name).await.unwrap();
+        backups.check_restore(Some(&db), &good.name).await.unwrap();
         db.close().await;
     });
 }
@@ -393,10 +452,13 @@ fn a_file_swapped_after_the_check_is_validated_again() {
         let backups = dir.backups();
         create_data(&db).await;
         let backup = backups.create_for(&db, day("2026-12-03")).await.unwrap();
-        let check = backups.check_restore(&db, &backup.name).await.unwrap();
+        let check = backups
+            .check_restore(Some(&db), &backup.name)
+            .await
+            .unwrap();
 
         plant(&backups, &backup.name, b"cambiado entre los dos pasos");
-        assert!(backups.restore(&db, &check.token).await.is_err());
+        assert!(backups.restore(Some(&db), &check.token).await.is_err());
         assert_eq!(
             db.select("select count(*) from products", &[])
                 .await
@@ -431,10 +493,13 @@ fn a_backup_of_an_older_version_gets_the_new_migrations() {
         // La app nueva, con la misma carpeta de respaldos.
         let dir = TempDir::new();
         let db = Database::open(&dir.database()).await.unwrap();
-        let backups = Backups::new(old_dir.backups().dir().to_path_buf());
-        let check = backups.check_restore(&db, &backup.name).await.unwrap();
+        let backups = Backups::new(old_dir.backups().dir().to_path_buf(), dir.database());
+        let check = backups
+            .check_restore(Some(&db), &backup.name)
+            .await
+            .unwrap();
         assert_eq!(check.schema_version, older.last().unwrap().0);
-        backups.restore(&db, &check.token).await.unwrap();
+        backups.restore(Some(&db), &check.token).await.unwrap();
 
         let migrations = db
             .select("select count(*) from _sqlx_migrations", &[])
@@ -610,4 +675,185 @@ fn only_the_three_name_formats_are_backups() {
     ] {
         assert_eq!(classify(name), None, "{name}");
     }
+}
+
+#[test]
+fn a_sale_during_the_restore_waits_and_is_not_lost() {
+    block_on(async {
+        let dir = TempDir::new();
+        let db = Arc::new(Database::open(&dir.database()).await.unwrap());
+        let backups = Arc::new(dir.backups());
+        create_data(&db).await;
+        let backup = backups.create_for(&db, day("2026-12-03")).await.unwrap();
+        break_data(&db).await;
+        let check = backups
+            .check_restore(Some(&db), &backup.name)
+            .await
+            .unwrap();
+
+        // La restauración se detiene con la conexión de escritura tomada,
+        // después de guardar la base de antes y antes de reemplazarla.
+        let (paused_tx, paused_rx) = std::sync::mpsc::channel::<()>();
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        let go_rx = Mutex::new(go_rx);
+        *backups.before_replace.lock().unwrap() = Some(Box::new(move || {
+            paused_tx.send(()).unwrap();
+            go_rx.lock().unwrap().recv().unwrap();
+        }));
+        let restoring = {
+            let (db, backups) = (Arc::clone(&db), Arc::clone(&backups));
+            let token = check.token.clone();
+            tauri::async_runtime::spawn(async move { backups.restore(Some(&db), &token).await })
+        };
+        paused_rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("la restauración no llegó al reemplazo");
+
+        // Justo ahí se cobra una venta.
+        let sold = Arc::new(AtomicBool::new(false));
+        let selling = {
+            let (db, sold) = (Arc::clone(&db), Arc::clone(&sold));
+            tauri::async_runtime::spawn(async move {
+                db.transaction(&[product("venta", None)]).await.unwrap();
+                sold.store(true, Ordering::SeqCst);
+            })
+        };
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(
+            !sold.load(Ordering::SeqCst),
+            "la venta entró entre la copia previa y el reemplazo"
+        );
+
+        go_tx.send(()).unwrap();
+        let result = restoring.await.unwrap().unwrap();
+        selling.await.unwrap();
+        assert!(sold.load(Ordering::SeqCst));
+
+        // La venta esperó su turno y quedó sobre lo restaurado: no se perdió.
+        assert_eq!(
+            product_ids(&db).await,
+            vec![
+                vec![json!("p1")],
+                vec![json!("p2")],
+                vec![json!("p3")],
+                vec![json!("venta")]
+            ]
+        );
+        // Y la copia de antes es la base rota, sin la venta.
+        let previous = backups.dir().join(
+            result
+                .previous_saved_as
+                .expect("debía guardar la base de antes"),
+        );
+        let mut conn = SqliteConnectOptions::new()
+            .filename(previous)
+            .read_only(true)
+            .connect()
+            .await
+            .unwrap();
+        let ids: Vec<String> = sqlx::query_scalar("select id from products order by id")
+            .fetch_all(&mut conn)
+            .await
+            .unwrap();
+        assert_eq!(ids, ["p3"]);
+        conn.close().await.unwrap();
+        db.close().await;
+    });
+}
+
+#[test]
+fn a_backup_that_fails_to_migrate_leaves_the_current_base_intact() {
+    block_on(async {
+        // Un respaldo de la versión 1, cuando dos productos activos podían
+        // tener el mismo código: la migración 2 (código único) falla.
+        let old_dir = TempDir::new();
+        let old = Database::open_with(&old_dir.database(), &MIGRATIONS[..1])
+            .await
+            .unwrap();
+        old.transaction(&[product("a", Some("7790001")), product("b", Some("7790001"))])
+            .await
+            .unwrap();
+        let old_backups = old_dir.backups();
+        let backup = old_backups
+            .create_for(&old, day("2026-12-03"))
+            .await
+            .unwrap();
+        old.close().await;
+
+        let dir = TempDir::new();
+        let db = Database::open(&dir.database()).await.unwrap();
+        create_data(&db).await;
+        let before = snapshot(&db).await;
+        let backups = Backups::new(old_backups.dir().to_path_buf(), dir.database());
+
+        // Revisar lo acepta (es una base sana de la versión 1)...
+        let check = backups
+            .check_restore(Some(&db), &backup.name)
+            .await
+            .unwrap();
+        assert_eq!(check.schema_version, 1);
+        // ...pero ponerlo al día falla antes de tocar la base actual.
+        let error = backups.restore(Some(&db), &check.token).await.unwrap_err();
+        assert!(error.contains("poner al día"), "{error}");
+
+        assert_eq!(snapshot(&db).await, before, "la base actual cambió");
+        let migrations = db
+            .select("select count(*) from _sqlx_migrations", &[])
+            .await
+            .unwrap();
+        assert_eq!(migrations, vec![vec![json!(MIGRATIONS.len())]]);
+        // La app sigue escribiendo.
+        db.transaction(&[product("nuevo", None)]).await.unwrap();
+        // Sin temporales ni copia de antes: no llegó a reemplazar nada.
+        let mut names: Vec<String> = std::fs::read_dir(backups.dir())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, [backup.name.as_str(), "semanal-2026-W49.db"]);
+        db.close().await;
+    });
+}
+
+#[test]
+fn a_base_that_does_not_open_can_still_be_restored() {
+    block_on(async {
+        let dir = TempDir::new();
+        let db = Database::open(&dir.database()).await.unwrap();
+        create_data(&db).await;
+        let before = snapshot(&db).await;
+        let backups = dir.backups();
+        let backup = backups.create_for(&db, day("2026-12-03")).await.unwrap();
+        db.close().await;
+
+        // El archivo se daña: la app ya no lo puede abrir.
+        let mut bytes = std::fs::read(dir.database()).unwrap();
+        bytes[..100].fill(0xAB);
+        std::fs::write(dir.database(), &bytes).unwrap();
+        let state: DatabaseState = Database::open(&dir.database()).await;
+        assert!(state.is_err(), "la base dañada abrió");
+
+        // Sin base abierta, igual se puede listar, revisar y restaurar.
+        assert!(backups
+            .list()
+            .unwrap()
+            .iter()
+            .any(|b| b.name == backup.name));
+        let check = backups.check_restore(None, &backup.name).await.unwrap();
+        let result = backups.restore(None, &check.token).await.unwrap();
+        assert!(result.restart_required);
+
+        // El archivo dañado quedó aparte, tal como estaba.
+        let aside = result
+            .previous_saved_as
+            .expect("debía apartar la base dañada");
+        assert!(aside.starts_with("danadas/"), "{aside}");
+        let damaged = std::fs::read(backups.dir().join(&aside).join(DATABASE_FILE)).unwrap();
+        assert_eq!(damaged, bytes);
+
+        // Al reiniciar, la base abre con todo lo del respaldo.
+        let db = Database::open(&dir.database()).await.unwrap();
+        assert_eq!(snapshot(&db).await, before);
+        db.close().await;
+    });
 }

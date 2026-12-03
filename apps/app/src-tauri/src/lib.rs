@@ -25,11 +25,17 @@ pub fn run() {
 
             // Respaldos: carpeta fija dentro de los datos de la app. La
             // interfaz nunca manda una ruta, solo el nombre de un respaldo.
-            let backups = app
-                .path()
-                .app_data_dir()
-                .map(|dir| backup::Backups::new(dir.join(backup::BACKUP_DIR)))
-                .map_err(|error| format!("No se encontró la carpeta de respaldos: {error}"));
+            // También necesita la ruta de la base: si no abre, restaurar
+            // reemplaza el archivo y la app se reinicia.
+            let backups = match (app.path().app_data_dir(), app.path().app_config_dir()) {
+                (Ok(data), Ok(config)) => Ok(backup::Backups::new(
+                    data.join(backup::BACKUP_DIR),
+                    config.join(db::DATABASE_FILE),
+                )),
+                (Err(error), _) | (_, Err(error)) => {
+                    Err(format!("No se encontró la carpeta de respaldos: {error}"))
+                }
+            };
             app.manage::<backup::BackupState>(backups);
             backup::start_automatic(app.handle().clone());
             Ok(())

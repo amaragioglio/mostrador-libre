@@ -41,7 +41,7 @@ use sqlx::sqlite::{
     Sqlite, SqliteArguments, SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePool,
     SqlitePoolOptions, SqliteRow,
 };
-use sqlx::{Column, Row, TypeInfo, ValueRef};
+use sqlx::{Column, ConnectOptions, Connection, Row, TypeInfo, ValueRef};
 
 /// Nombre del archivo de la base, dentro de la carpeta de configuración de la
 /// app. Es el mismo que usaba el plugin `sql`, así las bases que ya existen
@@ -507,76 +507,19 @@ impl Database {
         *self.writer_flag.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Versión y checksum de cada migración de la app, en orden. Sirve para
-    /// reconocer un respaldo de esta app (ver `backup::validate`).
-    pub(crate) fn migration_checksums(&self) -> Vec<(i64, Vec<u8>)> {
+    /// Las migraciones con las que se abrió esta base.
+    pub(crate) fn migrations(&self) -> &'static [MigrationSpec] {
         self.migrations
-            .iter()
-            .map(|spec| (spec.0, migration(spec).checksum.into_owned()))
-            .collect()
     }
 
-    /// La fecha y hora del equipo con un formato de `strftime` de SQLite.
-    pub(crate) async fn local_time(&self, format: &'static str) -> Result<String, String> {
-        sqlx::query_scalar("select strftime(?, 'now', 'localtime')")
-            // Valores propios, no prestados: el futuro tiene que ser `Send`
-            // para cualquier lifetime (comandos de Tauri), igual que `bind_all`.
-            .bind(format.to_owned())
-            .fetch_one(&self.readers)
-            .await
-            .map_err(sql_error)
-    }
-
-    /// Copia consistente de la base en `target` (que no debe existir), con
-    /// `VACUUM INTO` en la conexión de escritura. Mientras copia, ninguna
-    /// transacción puede entrar a medias: la conexión es una sola y la tiene
-    /// esta copia. Las lecturas siguen.
-    ///
-    /// La bandera del autorizador está apagada: el SQL es nuestro y el
-    /// archivo lo elige Rust. La interfaz no puede llegar aquí.
-    pub(crate) async fn copy_to(&self, target: &Path) -> Result<(), String> {
-        let target = target
-            .to_str()
-            .ok_or_else(|| format!("Ruta de respaldo no válida: {}", target.display()))?;
-        let mut lease = Lease(Some(self.writer.acquire().await.map_err(sql_error)?));
-        let conn = lease.0.as_mut().expect("recién tomada");
-        sqlx::query("VACUUM INTO ?")
-            .bind(target.to_owned())
-            .persistent(false)
-            .execute(&mut **conn)
-            .await
-            .map_err(|e| format!("No se pudo copiar la base: {e}"))?;
-        drop(lease.0.take());
-        Ok(())
-    }
-
-    /// Reemplaza el contenido de la base por el de `source` (un respaldo ya
-    /// validado) y le aplica las migraciones que le falten.
-    ///
-    /// Usa la API de backup de SQLite (`sqlite3_backup_*`) **hacia** la
-    /// conexión de escritura: copia todas las páginas en una sola transacción
-    /// de escritura, así que o queda el respaldo entero o queda la base como
-    /// estaba. El archivo sigue en WAL y las conexiones de lectura siguen
-    /// abiertas: su próxima consulta ya ve lo restaurado.
-    pub(crate) async fn restore_from(&self, source: &Path) -> Result<(), String> {
-        let mut lease = Lease(Some(self.writer.acquire().await.map_err(sql_error)?));
-        let conn = lease.0.as_mut().expect("recién tomada");
-
-        copy_pages(source, conn).await?;
-
-        // Un respaldo de una versión anterior de la app queda al día, en la
-        // misma conexión: ninguna transacción de la interfaz entra antes.
-        Migrator::new(MigrationList(self.migrations))
-            .await
-            .map_err(|e| format!("No se pudieron leer las migraciones: {e}"))?
-            // `run_direct` y no `run(&mut conn)`: con `run`, el futuro no es `Send`
-            // para cualquier lifetime y Tauri no acepta el comando (sqlx lo
-            // documenta junto a `run_direct`).
-            .run_direct(&mut **conn)
-            .await
-            .map_err(|e| format!("No se pudo poner al día el respaldo restaurado: {e}"))?;
-        drop(lease.0.take());
-        Ok(())
+    /// Toma la conexión de escritura en exclusiva. Mientras el `Writer`
+    /// exista, ninguna transacción de la interfaz (`db_transaction`) puede
+    /// entrar: espera su turno. Así un respaldo y una restauración ven y
+    /// reemplazan la base sin que se cuele una venta en el medio.
+    pub(crate) async fn writer(&self) -> Result<Writer, String> {
+        Ok(Writer(Lease(Some(
+            self.writer.acquire().await.map_err(sql_error)?,
+        ))))
     }
 
     /// Cierra las conexiones (al salir de la app): SQLite vuelca el WAL al archivo.
@@ -584,6 +527,154 @@ impl Database {
         self.readers.close().await;
         self.writer.close().await;
     }
+}
+
+/// La conexión de escritura tomada en exclusiva (ver `Database::writer`).
+///
+/// La bandera del autorizador está apagada: el SQL es nuestro y los archivos
+/// los elige Rust. La interfaz no puede llegar aquí.
+pub(crate) struct Writer(Lease);
+
+impl Writer {
+    fn conn(&mut self) -> &mut SqliteConnection {
+        self.0 .0.as_mut().expect("conexión de escritura tomada")
+    }
+
+    /// Copia consistente de la base en `target` (que no debe existir), con
+    /// `VACUUM INTO`: SQLite lee la base como la ve una transacción, también lo
+    /// que todavía está solo en el `-wal`.
+    pub(crate) async fn copy_to(&mut self, target: &Path) -> Result<(), String> {
+        let target = target
+            .to_str()
+            .ok_or_else(|| format!("Ruta de respaldo no válida: {}", target.display()))?
+            // Valores propios, no prestados: el futuro tiene que ser `Send`
+            // para cualquier lifetime (comandos de Tauri), igual que `bind_all`.
+            .to_owned();
+        sqlx::query("VACUUM INTO ?")
+            .bind(target)
+            .persistent(false)
+            .execute(self.conn())
+            .await
+            .map(|_| ())
+            .map_err(|e| format!("No se pudo copiar la base: {e}"))
+    }
+
+    /// Reemplaza todo el contenido de la base por el de `prepared`: un archivo
+    /// ya migrado a la versión de la app y validado.
+    ///
+    /// Usa la API de backup de SQLite (`sqlite3_backup_*`) **hacia** esta
+    /// conexión: copia todas las páginas en una sola transacción de escritura,
+    /// así que o queda el respaldo entero o queda la base como estaba. El
+    /// archivo sigue en WAL y las conexiones de lectura siguen abiertas: su
+    /// próxima consulta ya ve lo restaurado.
+    pub(crate) async fn replace_with(&mut self, prepared: &Path) -> Result<(), String> {
+        copy_pages(prepared, self.conn()).await
+    }
+
+    /// Devuelve la conexión al pool. Si el `Writer` se suelta sin llamar a
+    /// esto (error o llamada cancelada), la conexión se cierra y el pool abre
+    /// otra: nada queda a medias.
+    pub(crate) fn release(mut self) {
+        drop(self.0 .0.take());
+    }
+}
+
+/// Versión y checksum de cada migración, en orden. Sirve para reconocer una
+/// base de esta app (ver `backup::validate`).
+pub(crate) fn migration_checksums(migrations: &[MigrationSpec]) -> Vec<(i64, Vec<u8>)> {
+    migrations
+        .iter()
+        .map(|spec| (spec.0, migration(spec).checksum.into_owned()))
+        .collect()
+}
+
+/// Una entrada de `sqlite_master`: tipo, nombre, tabla y SQL que la creó.
+pub(crate) type SchemaEntry = (String, String, String, Option<String>);
+
+/// La estructura de la app (tablas, índices, vistas, triggers) de una base,
+/// sin las tablas internas de SQLite ni el registro de migraciones.
+pub(crate) async fn schema_of(conn: &mut SqliteConnection) -> Result<Vec<SchemaEntry>, String> {
+    sqlx::query_as(
+        r"select type, name, tbl_name, sql from sqlite_master
+          where name not like 'sqlite\_%' escape '\' and name <> '_sqlx_migrations'
+          order by type, name",
+    )
+    .persistent(false)
+    .fetch_all(conn)
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// La estructura que deja aplicar `migrations` a una base vacía. Se arma en
+/// memoria con el mismo SQL de las migraciones, así que coincide con la de
+/// cualquier base de la app en esa versión.
+pub(crate) async fn expected_schema(
+    migrations: &'static [MigrationSpec],
+) -> Result<Vec<SchemaEntry>, String> {
+    let mut conn = memory().await?;
+    let migrator = Migrator::new(MigrationList(migrations))
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut result = migrator
+        .run_direct(&mut conn)
+        .await
+        .map_err(|e| e.to_string())
+        .map(|()| Vec::new());
+    if result.is_ok() {
+        result = schema_of(&mut conn).await;
+    }
+    let _ = conn.close().await;
+    result
+}
+
+/// Una base vacía en memoria, para cálculos que no tocan la del comercio.
+async fn memory() -> Result<SqliteConnection, String> {
+    use std::str::FromStr;
+    SqliteConnectOptions::from_str("sqlite::memory:")
+        .map_err(|e| e.to_string())?
+        .connect()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Aplica a la base del archivo `path` (que no está abierta por la app) las
+/// migraciones que le falten. Si una falla, sqlx la deshace y devuelve el error.
+pub(crate) async fn migrate_file(
+    path: &Path,
+    migrations: &'static [MigrationSpec],
+) -> Result<(), String> {
+    let mut conn = SqliteConnectOptions::new()
+        .filename(path)
+        .journal_mode(SqliteJournalMode::Delete)
+        .foreign_keys(true)
+        .connect()
+        .await
+        .map_err(|e| e.to_string())?;
+    let migrator = Migrator::new(MigrationList(migrations))
+        .await
+        .map_err(|e| e.to_string())?;
+    // `run_direct` y no `run(&mut conn)`: con `run`, el futuro no es `Send`
+    // para cualquier lifetime y Tauri no acepta el comando (sqlx lo documenta
+    // junto a `run_direct`).
+    let result = migrator
+        .run_direct(&mut conn)
+        .await
+        .map_err(|e| e.to_string());
+    let _ = conn.close().await;
+    result
+}
+
+/// La fecha y hora del equipo con un formato de `strftime` de SQLite. Usa una
+/// base en memoria: funciona aunque la base del comercio no abra.
+pub(crate) async fn local_time(format: &'static str) -> Result<String, String> {
+    let mut conn = memory().await?;
+    let result = sqlx::query_scalar("select strftime(?, 'now', 'localtime')")
+        .bind(format.to_owned())
+        .fetch_one(&mut conn)
+        .await
+        .map_err(|e| e.to_string());
+    let _ = conn.close().await;
+    result
 }
 
 /// Copia todas las páginas del archivo `source` a la conexión `to`, con la

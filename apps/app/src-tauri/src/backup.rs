@@ -28,7 +28,10 @@ use serde::Serialize;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 use sqlx::{ConnectOptions, Connection};
 
-use crate::db::{Database, DatabaseState};
+use crate::db::{
+    expected_schema, local_time, migrate_file, migration_checksums, schema_of, Database,
+    DatabaseState, MigrationSpec, Writer, MIGRATIONS,
+};
 
 /// Carpeta de respaldos, dentro de la carpeta de datos de la app.
 pub const BACKUP_DIR: &str = "respaldos";
@@ -249,7 +252,14 @@ pub fn rotate(dir: &Path) -> Result<(), String> {
 
 /// Revisa que un archivo sea una base de esta app, sana y que esta versión
 /// pueda abrir. Devuelve la última migración que tiene.
-pub async fn validate(db: &Database, path: &Path) -> Result<i64, String> {
+///
+/// - Encabezado de SQLite, `integrity_check` y `foreign_key_check`.
+/// - Cada migración aplicada es una de la app (versión y checksum), en orden,
+///   y ninguna es más nueva que esta versión.
+/// - La estructura (tablas, índices…) es **exactamente** la que dejan esas
+///   migraciones: una base con una tabla borrada no pasa, aunque su registro
+///   de migraciones diga que está completa.
+pub async fn validate(migrations: &'static [MigrationSpec], path: &Path) -> Result<i64, String> {
     let not_valid =
         |why: &str| format!("El archivo no es un respaldo válido de Mostrador Libre: {why}");
 
@@ -271,14 +281,15 @@ pub async fn validate(db: &Database, path: &Path) -> Result<i64, String> {
         .connect()
         .await
         .map_err(|e| not_valid(&e.to_string()))?;
-    let result = check_contents(db, &mut conn)
-        .await
-        .map_err(|why| not_valid(&why));
+    let result = check_contents(migrations, &mut conn).await;
     let _ = conn.close().await;
-    result
+    result.map_err(|why| not_valid(&why))
 }
 
-async fn check_contents(db: &Database, conn: &mut sqlx::SqliteConnection) -> Result<i64, String> {
+async fn check_contents(
+    migrations: &'static [MigrationSpec],
+    conn: &mut sqlx::SqliteConnection,
+) -> Result<i64, String> {
     let integrity: Vec<String> = sqlx::query_scalar("PRAGMA integrity_check")
         .fetch_all(&mut *conn)
         .await
@@ -309,7 +320,7 @@ async fn check_contents(db: &Database, conn: &mut sqlx::SqliteConnection) -> Res
             .fetch_all(&mut *conn)
             .await
             .map_err(|e| e.to_string())?;
-    let expected = db.migration_checksums();
+    let expected = migration_checksums(migrations);
     if applied.is_empty() {
         return Err("no tiene ninguna migración aplicada".into());
     }
@@ -331,6 +342,11 @@ async fn check_contents(db: &Database, conn: &mut sqlx::SqliteConnection) -> Res
             }
         }
     }
+
+    let expected_structure = expected_schema(&migrations[..applied.len()]).await?;
+    if schema_of(conn).await? != expected_structure {
+        return Err("le faltan o le sobran tablas o índices de la app".into());
+    }
     Ok(applied.last().map_or(0, |(version, _, _)| *version))
 }
 
@@ -339,9 +355,13 @@ async fn check_contents(db: &Database, conn: &mut sqlx::SqliteConnection) -> Res
 #[serde(rename_all = "camelCase")]
 pub struct RestoreResult {
     pub restored: BackupInfo,
-    /// Dónde quedó la base que había antes. `None` si no se pudo copiar
-    /// (por ejemplo, porque estaba dañada: justo el caso en que se restaura).
+    /// Dónde quedó la base que había antes, dentro de la carpeta de
+    /// respaldos. `None` si no se pudo copiar (por ejemplo, porque estaba
+    /// dañada: justo el caso en que se restaura).
     pub previous_saved_as: Option<String>,
+    /// `true` si la base no se podía abrir: el archivo se reemplazó en el
+    /// disco y la app se reinicia para abrirlo.
+    pub restart_required: bool,
 }
 
 /// Deja la copia como un archivo suelto, sin modo WAL: se puede llevar en un
@@ -376,21 +396,54 @@ fn new_token() -> String {
     format!("{:016x}{:016x}", first.finish(), second.finish())
 }
 
+/// Las migraciones de la app: las de la base abierta o, si no abrió, las de
+/// esta versión.
+fn migrations_of(db: Option<&Database>) -> &'static [MigrationSpec] {
+    db.map_or(MIGRATIONS, Database::migrations)
+}
+
+/// Archivos de la base en el disco: el `.db` y los de WAL.
+fn database_files(database: &Path) -> [PathBuf; 3] {
+    let with_suffix = |suffix: &str| {
+        let mut name = database.as_os_str().to_owned();
+        name.push(suffix);
+        PathBuf::from(name)
+    };
+    [
+        with_suffix("-wal"),
+        with_suffix("-shm"),
+        database.to_path_buf(),
+    ]
+}
+
+/// Carpeta (dentro de la de respaldos) donde quedan los archivos de una base
+/// que no abría, tal como estaban. Nunca se rotan ni se borran solos.
+pub const DAMAGED_DIR: &str = "danadas";
+
 /// La carpeta de respaldos y el estado de la restauración en curso.
 pub struct Backups {
     dir: PathBuf,
+    /// El archivo de la base del comercio, para reemplazarlo si no abre.
+    database: PathBuf,
     /// Un respaldo o una restauración a la vez (el automático y el manual
     /// escriben el mismo archivo del día).
     busy: tauri::async_runtime::Mutex<()>,
     pending: Mutex<Option<Pending>>,
+    /// Para las pruebas: se llama con la conexión de escritura tomada, justo
+    /// antes de reemplazar la base.
+    #[cfg(test)]
+    pub(crate) before_replace: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 impl Backups {
-    pub fn new(dir: PathBuf) -> Self {
+    pub fn new(dir: PathBuf, database: PathBuf) -> Self {
         Self {
             dir,
+            database,
             busy: tauri::async_runtime::Mutex::new(()),
             pending: Mutex::new(None),
+            #[cfg(test)]
+            before_replace: Mutex::new(None),
         }
     }
 
@@ -418,7 +471,12 @@ impl Backups {
             .map_err(|e| format!("No se pudo crear la carpeta de respaldos: {e}"))?;
 
         let daily = day.daily_name();
-        self.write_checked(db, &daily).await?;
+        let mut writer = db.writer().await?;
+        let written = self
+            .write_checked(&mut writer, Some(db.migrations()), &daily)
+            .await;
+        writer.release();
+        written?;
 
         let weekly = self.dir.join(day.weekly_name());
         if !weekly.exists() {
@@ -435,23 +493,33 @@ impl Backups {
 
     /// La copia del día de hoy (según el reloj del equipo).
     pub async fn create_today(&self, db: &Database) -> Result<BackupInfo, String> {
-        let today = db.local_time("%Y-%m-%d").await?;
+        let today = local_time("%Y-%m-%d").await?;
         let day = Day::parse(&today).ok_or_else(|| format!("Fecha inesperada: {today}"))?;
         self.create_for(db, day).await
     }
 
     /// Escribe `name` en la carpeta: primero en un archivo temporal, lo
-    /// revisa y recién entonces reemplaza al anterior. Si algo falla, el
-    /// respaldo anterior queda como estaba.
-    async fn write_checked(&self, db: &Database, name: &str) -> Result<(), String> {
+    /// revisa con `validate` (si se pasan las migraciones) y recién entonces
+    /// reemplaza al anterior. Si algo falla, el respaldo anterior queda como
+    /// estaba.
+    ///
+    /// La copia de antes de restaurar no se revisa (`None`): guarda la base
+    /// como está, aunque le falte una tabla. Si alguien intenta restaurarla
+    /// después, `check_restore` la rechaza igual.
+    async fn write_checked(
+        &self,
+        writer: &mut Writer,
+        migrations: Option<&'static [MigrationSpec]>,
+        name: &str,
+    ) -> Result<(), String> {
         let partial = self.dir.join(format!(".{name}.tmp"));
         let _ = std::fs::remove_file(&partial);
-        let mut result = db.copy_to(&partial).await;
+        let mut result = writer.copy_to(&partial).await;
         if result.is_ok() {
             result = standalone(&partial).await;
         }
-        if result.is_ok() {
-            result = validate(db, &partial).await.map(|_| ());
+        if let (true, Some(migrations)) = (result.is_ok(), migrations) {
+            result = validate(migrations, &partial).await.map(|_| ());
         }
         if result.is_ok() {
             result = std::fs::rename(&partial, self.dir.join(name))
@@ -464,10 +532,15 @@ impl Backups {
     }
 
     /// Primer paso de restaurar: valida el respaldo y devuelve un código de
-    /// confirmación. No cambia nada.
-    pub async fn check_restore(&self, db: &Database, name: &str) -> Result<RestoreCheck, String> {
+    /// confirmación. No cambia nada. Funciona aunque la base no haya abierto
+    /// (`db` en `None`): es justo cuando más hace falta.
+    pub async fn check_restore(
+        &self,
+        db: Option<&Database>,
+        name: &str,
+    ) -> Result<RestoreCheck, String> {
         let backup = self.info(name)?;
-        let schema_version = validate(db, &self.dir.join(&backup.name)).await?;
+        let schema_version = validate(migrations_of(db), &self.dir.join(&backup.name)).await?;
         let token = new_token();
         *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(Pending {
             token: token.clone(),
@@ -481,9 +554,52 @@ impl Backups {
         })
     }
 
-    /// Segundo paso: con el código del primero, guarda la base actual en
-    /// `antes-de-restaurar-…`, valida otra vez el respaldo y lo restaura.
-    pub async fn restore(&self, db: &Database, token: &str) -> Result<RestoreResult, String> {
+    /// Copia el respaldo a un archivo temporal, le aplica las migraciones que
+    /// le falten y lo valida entero. Todo **antes** de tocar la base del
+    /// comercio: si una migración falla, la base actual queda como estaba.
+    async fn prepare(
+        &self,
+        migrations: &'static [MigrationSpec],
+        source: &Path,
+    ) -> Result<PathBuf, String> {
+        let prepared = self.dir.join(".restaurando.tmp");
+        let _ = std::fs::remove_file(&prepared);
+        let mut result = std::fs::copy(source, &prepared)
+            .map(|_| ())
+            .map_err(|e| format!("No se pudo preparar el respaldo: {e}"));
+        if result.is_ok() {
+            result = migrate_file(&prepared, migrations)
+                .await
+                .map_err(|e| format!("No se pudo poner al día el respaldo: {e}"));
+        }
+        if result.is_ok() {
+            result = validate(migrations, &prepared).await.map(|_| ());
+        }
+        match result {
+            Ok(()) => Ok(prepared),
+            Err(error) => {
+                let _ = std::fs::remove_file(&prepared);
+                Err(error)
+            }
+        }
+    }
+
+    /// Segundo paso: con el código del primero, restaura.
+    ///
+    /// 1. Vuelve a validar el respaldo (pudo cambiar entre los dos pasos).
+    /// 2. Lo prepara aparte: copia temporal, migrada y validada.
+    /// 3. Toma la conexión de escritura en exclusiva y, **sin soltarla**,
+    ///    guarda la base actual en `antes-de-restaurar-…` y la reemplaza. Ninguna
+    ///    venta puede entrar entre esa copia y el reemplazo.
+    ///
+    /// Si la base no abrió (`db` en `None`), no hay conexión que usar: los
+    /// archivos dañados se apartan a `respaldos/danadas/…`, el respaldo
+    /// preparado ocupa su lugar y la app se reinicia (`restart_required`).
+    pub async fn restore(
+        &self,
+        db: Option<&Database>,
+        token: &str,
+    ) -> Result<RestoreResult, String> {
         // El código se usa una sola vez, salga bien o mal.
         let pending = self
             .pending
@@ -499,43 +615,107 @@ impl Backups {
         };
 
         let _busy = self.busy.lock().await;
+        let migrations = migrations_of(db);
         let backup = self.info(&name)?;
-        let source = self.dir.join(&backup.name);
-        // Otra vez: el archivo pudo cambiar entre los dos pasos.
-        validate(db, &source).await?;
+        validate(migrations, &self.dir.join(&backup.name)).await?;
+        let prepared = self
+            .prepare(migrations, &self.dir.join(&backup.name))
+            .await?;
+        let stamp = local_time("%Y-%m-%d-%H%M%S").await;
 
-        // La base de ahora se guarda antes de pisarla. Si está dañada y no se
-        // puede copiar, se restaura igual: es justo para lo que sirve el respaldo.
-        let mut previous_saved_as = None;
-        let stamp = db.local_time("%Y-%m-%d-%H%M%S").await;
-        if let Ok(stamp) = stamp {
-            let name = format!("{BEFORE_RESTORE_PREFIX}{stamp}{EXTENSION}");
-            let saved = self.write_checked(db, &name).await;
-            if saved.is_ok() {
-                previous_saved_as = Some(name);
-            }
-        }
-
-        db.restore_from(&source).await?;
+        let result = match db {
+            Some(db) => self.replace_open(db, &prepared, stamp.ok()).await,
+            None => match stamp {
+                Ok(stamp) => self.replace_files(&prepared, stamp).await,
+                Err(error) => Err(error),
+            },
+        };
+        let _ = std::fs::remove_file(&prepared);
+        let (previous_saved_as, restart_required) = result?;
         rotate(&self.dir)?;
         Ok(RestoreResult {
             restored: backup,
             previous_saved_as,
+            restart_required,
         })
+    }
+
+    /// Restaurar con la base abierta: todo con la conexión de escritura tomada.
+    async fn replace_open(
+        &self,
+        db: &Database,
+        prepared: &Path,
+        stamp: Option<String>,
+    ) -> Result<(Option<String>, bool), String> {
+        let mut writer = db.writer().await?;
+        // La base de ahora se guarda antes de pisarla. Si está dañada y no se
+        // puede copiar, se restaura igual: es justo para lo que sirve el respaldo.
+        let mut previous_saved_as = None;
+        if let Some(stamp) = stamp {
+            let name = format!("{BEFORE_RESTORE_PREFIX}{stamp}{EXTENSION}");
+            let saved = self.write_checked(&mut writer, None, &name).await;
+            if saved.is_ok() {
+                previous_saved_as = Some(name);
+            }
+        }
+        #[cfg(test)]
+        if let Some(hook) = self
+            .before_replace
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            hook();
+        }
+        writer.replace_with(prepared).await?;
+        writer.release();
+        Ok((previous_saved_as, false))
+    }
+
+    /// Restaurar con la base cerrada (no abrió): se reemplaza el archivo.
+    async fn replace_files(
+        &self,
+        prepared: &Path,
+        stamp: String,
+    ) -> Result<(Option<String>, bool), String> {
+        let aside = self.dir.join(DAMAGED_DIR).join(&stamp);
+        std::fs::create_dir_all(&aside)
+            .map_err(|e| format!("No se pudo apartar la base dañada: {e}"))?;
+        // Primero `-wal` y `-shm`, después el `.db`: un `-wal` viejo nunca
+        // queda al lado de la base nueva. Si algo falla, se devuelve todo.
+        let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+        for file in database_files(&self.database) {
+            if !file.exists() {
+                continue;
+            }
+            let target = aside.join(file.file_name().unwrap_or_default());
+            if let Err(error) = std::fs::rename(&file, &target) {
+                for (from, to) in moved.iter().rev() {
+                    let _ = std::fs::rename(to, from);
+                }
+                return Err(format!(
+                    "No se pudo apartar la base dañada ({error}). Cierra la app, ábrela otra vez e intenta de nuevo."
+                ));
+            }
+            moved.push((file, target));
+        }
+        if let Err(error) = std::fs::copy(prepared, &self.database) {
+            let _ = std::fs::remove_file(&self.database);
+            for (from, to) in moved.iter().rev() {
+                let _ = std::fs::rename(to, from);
+            }
+            return Err(format!("No se pudo restaurar el respaldo: {error}"));
+        }
+        let saved_as = (!moved.is_empty()).then(|| format!("{DAMAGED_DIR}/{stamp}"));
+        Ok((saved_as, true))
     }
 }
 
 /// Lo que guarda Tauri: la carpeta de respaldos o por qué no se encontró.
 pub type BackupState = Result<Backups, String>;
 
-fn ready<'a>(
-    db: &'a DatabaseState,
-    backups: &'a BackupState,
-) -> Result<(&'a Database, &'a Backups), String> {
-    Ok((
-        db.as_ref().map_err(Clone::clone)?,
-        backups.as_ref().map_err(Clone::clone)?,
-    ))
+fn backups_ready(backups: &BackupState) -> Result<&Backups, String> {
+    backups.as_ref().map_err(Clone::clone)
 }
 
 /// Respaldo automático: actualiza la copia de hoy al arrancar y después cada
@@ -545,7 +725,7 @@ pub fn start_automatic(app: tauri::AppHandle) {
     std::thread::spawn(move || loop {
         let db = app.state::<DatabaseState>();
         let backups = app.state::<BackupState>();
-        if let Ok((db, backups)) = ready(db.inner(), backups.inner()) {
+        if let (Ok(db), Ok(backups)) = (db.inner(), backups.inner()) {
             if let Err(error) = tauri::async_runtime::block_on(backups.create_today(db)) {
                 eprintln!("Respaldo automático: {error}");
             }
@@ -554,12 +734,13 @@ pub fn start_automatic(app: tauri::AppHandle) {
     });
 }
 
+/// Listar, revisar y restaurar funcionan aunque la base no haya abierto: un
+/// archivo dañado no puede dejar al comercio sin poder volver a su respaldo.
 #[tauri::command]
 pub async fn backup_list(
-    db: tauri::State<'_, DatabaseState>,
     backups: tauri::State<'_, BackupState>,
 ) -> Result<Vec<BackupInfo>, String> {
-    ready(&db, &backups)?.1.list()
+    backups_ready(&backups)?.list()
 }
 
 #[tauri::command]
@@ -567,8 +748,8 @@ pub async fn backup_create(
     db: tauri::State<'_, DatabaseState>,
     backups: tauri::State<'_, BackupState>,
 ) -> Result<BackupInfo, String> {
-    let (db, backups) = ready(&db, &backups)?;
-    backups.create_today(db).await
+    let db = db.inner().as_ref().map_err(Clone::clone)?;
+    backups_ready(&backups)?.create_today(db).await
 }
 
 #[tauri::command]
@@ -577,18 +758,26 @@ pub async fn backup_restore_check(
     backups: tauri::State<'_, BackupState>,
     name: String,
 ) -> Result<RestoreCheck, String> {
-    let (db, backups) = ready(&db, &backups)?;
-    backups.check_restore(db, &name).await
+    backups_ready(&backups)?
+        .check_restore(db.inner().as_ref().ok(), &name)
+        .await
 }
 
 #[tauri::command]
 pub async fn backup_restore(
+    app: tauri::AppHandle,
     db: tauri::State<'_, DatabaseState>,
     backups: tauri::State<'_, BackupState>,
     token: String,
 ) -> Result<RestoreResult, String> {
-    let (db, backups) = ready(&db, &backups)?;
-    backups.restore(db, &token).await
+    let result = backups_ready(&backups)?
+        .restore(db.inner().as_ref().ok(), &token)
+        .await?;
+    if result.restart_required {
+        // La base nueva se abre al arrancar, como siempre.
+        app.request_restart();
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
