@@ -4,10 +4,12 @@ export function SaleDialog({
   title,
   onCancel,
   children,
+  className = "",
 }: {
   title: string;
   onCancel: () => void;
   children: ReactNode;
+  className?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -17,7 +19,7 @@ export function SaleDialog({
     <dialog
       ref={dialog}
       aria-label={title}
-      className="sale-dialog"
+      className={`sale-dialog ${className}`}
       onCancel={(event) => {
         event.preventDefault();
         onCancel();

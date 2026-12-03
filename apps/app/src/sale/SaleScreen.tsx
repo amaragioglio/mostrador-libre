@@ -8,6 +8,8 @@ import {
   formatMoney,
   formatQuantityValue,
   lineTotal,
+  PAYMENT_METHODS,
+  type PaymentMethod,
   type Product,
   type Quantity,
   removeLine,
@@ -17,6 +19,7 @@ import { Alert, Button, Field, ProductCard } from "@mostrador-libre/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { messages } from "@/i18n";
 import { catalogLocale } from "../catalog/product-form";
+import { CheckoutDialog } from "./CheckoutDialog";
 import { QuantityDialog } from "./QuantityDialog";
 import { SaleDialog } from "./SaleDialog";
 import { parseSaleSearch, resolveSaleProduct, saleMatches } from "./search";
@@ -29,6 +32,7 @@ export function SaleScreen({ database, active }: { database: Database; active: b
   const [query, setQuery] = useState("");
   const [cart, setCart] = useState<Cart>(() => emptyCart("ARS"));
   const [error, setError] = useState<string>();
+  const [enabledMethods, setEnabledMethods] = useState<readonly PaymentMethod[]>(PAYMENT_METHODS);
   const [dialog, setDialog] = useState<"clear" | "checkout" | null>(null);
   const [quantityTarget, setQuantityTarget] = useState<{ product?: Product; line?: CartLine }>();
   const search = useRef<HTMLInputElement>(null);
@@ -291,11 +295,19 @@ export function SaleScreen({ database, active }: { database: Database; active: b
         </SaleDialog>
       )}
       {dialog === "checkout" && (
-        <SaleDialog title={t.chargeTitle} onCancel={() => setDialog(null)}>
-          <output className="showcase-amount">{formatMoney(cartTotal(cart), catalogLocale)}</output>
-          <p>{t.checkoutPending}</p>
-          <Button onClick={() => setDialog(null)}>{t.back}</Button>
-        </SaleDialog>
+        <CheckoutDialog
+          database={database}
+          cart={cart}
+          enabledMethods={enabledMethods}
+          onMethodsChange={setEnabledMethods}
+          onCancel={() => setDialog(null)}
+          onNewSale={() => {
+            setCart(emptyCart(cart.currency));
+            setQuery("");
+            setError(undefined);
+            setDialog(null);
+          }}
+        />
       )}
     </div>
   );
