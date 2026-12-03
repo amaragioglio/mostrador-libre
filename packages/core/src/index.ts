@@ -5,6 +5,7 @@ export * from "./catalog/import";
 export * from "./catalog/product";
 export * from "./money/index";
 export * from "./sale/index";
+export * from "./scale-barcode/scale-barcode";
 export * from "./settings/setting";
 export * from "./ticket/index";
 export * from "./users/pin";

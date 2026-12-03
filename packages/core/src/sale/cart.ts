@@ -35,6 +35,11 @@ export interface AddLineInput {
   readonly id: string;
   readonly product: Pick<Product, "id" | "name" | "saleUnit" | "price">;
   readonly quantity: Quantity;
+  /**
+   * Precio explícito de la línea, en lugar del precio del producto. Lo usan las
+   * etiquetas de balanza con importe, que fijan el total de ese artículo.
+   */
+  readonly unitPrice?: Money;
 }
 
 function freezeCart(currency: CurrencyCode, lines: readonly CartLine[]): Cart {
@@ -96,7 +101,7 @@ export function addLine(cart: Cart, input: AddLineInput): Cart {
     productName: input.product.name,
     // Copias congeladas: si quien llama cambia sus objetos después, la línea no cambia.
     quantity: Object.freeze({ ...input.quantity }),
-    unitPrice: Object.freeze({ ...input.product.price }),
+    unitPrice: Object.freeze({ ...(input.unitPrice ?? input.product.price) }),
   });
   assertLineFitsCart(cart, line);
   return freezeCart(cart.currency, [...cart.lines, line]);

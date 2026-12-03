@@ -70,6 +70,18 @@ describe("carrito", () => {
     expect(both.lines.map((line) => line.unitPrice.minor)).toEqual([250, 300]);
   });
 
+  it("acepta un precio explícito (etiqueta de balanza con importe)", () => {
+    // La etiqueta fija el total: 1 × 12,50 = 12,50, sin usar el precio del catálogo.
+    const cart = addLine(emptyCart("USD"), {
+      id: "l1",
+      product: soda,
+      quantity: wholeQuantity(1, "unit"),
+      unitPrice: money(1250, "USD"),
+    });
+    expect(cart.lines[0]?.unitPrice).toEqual(money(1250, "USD"));
+    expect(cartTotal(cart)).toEqual(money(1250, "USD"));
+  });
+
   it("es inmutable: cada cambio devuelve un carrito nuevo", () => {
     const cart = sampleCart();
     const removed = removeLine(cart, "l1");
