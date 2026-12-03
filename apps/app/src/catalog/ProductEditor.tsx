@@ -31,12 +31,19 @@ const resolver: Resolver<ProductFormValues> = (values) => {
 
 interface ProductEditorProps {
   database: Database;
+  authorize(): Promise<void>;
   product: Product | undefined;
   onDone(product: Product, message: string): void;
   onCancel(): void;
 }
 
-export function ProductEditor({ database, product, onDone, onCancel }: ProductEditorProps) {
+export function ProductEditor({
+  database,
+  authorize,
+  product,
+  onDone,
+  onCancel,
+}: ProductEditorProps) {
   const t = messages.catalog;
   const [pending, setPending] = useState(false);
   const locked = useRef(false);
@@ -55,6 +62,7 @@ export function ProductEditor({ database, product, onDone, onCancel }: ProductEd
     setPending(true);
     setError(undefined);
     try {
+      await authorize();
       if (action === "deactivate" && product) {
         const inactive = await deactivateProduct(database, product.id);
         onDone(inactive, t.deactivated);

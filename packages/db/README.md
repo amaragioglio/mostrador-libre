@@ -20,6 +20,10 @@ ya corrió y activa WAL y claves foráneas. La interfaz solo tiene dos comandos:
 - `db_transaction`: una lista de sentencias que se guardan **enteras o no se guardan**,
   en la única conexión de escritura.
 
+Las dos conexiones tienen un autorizador de SQLite: el SQL que manda la interfaz no puede
+abrir ni cerrar la transacción (`BEGIN`, `COMMIT`, `SAVEPOINT`...) ni salir del archivo
+(`ATTACH`, `VACUUM INTO`). Solo Rust controla la transacción.
+
 ## Reglas
 
 - Dinero en centavos (`INTEGER`), cantidades en milésimas (`INTEGER`), nunca `REAL`.

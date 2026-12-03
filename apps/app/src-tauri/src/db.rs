@@ -9,19 +9,31 @@
 //!   una transacción: o entran todas las sentencias o no entra ninguna
 //!   (regla 8 de AGENTS.md).
 //!
+//! **Solo Rust controla la transacción.** Las dos conexiones tienen un
+//! *autorizador* de SQLite que revisa cada sentencia al prepararla (también
+//! cada una de un texto con varias) y niega `BEGIN`, `COMMIT`/`END`,
+//! `ROLLBACK`, `SAVEPOINT`/`RELEASE`, `ATTACH` y `DETACH`. En lectura está
+//! siempre prendido, lo que también bloquea `VACUUM INTO`. En escritura se
+//! prende solo mientras corre el SQL recibido, con una bandera que se cambia
+//! sin `await`.
+//!
 //! Aquí no hay reglas de negocio: el SQL lo arma Drizzle en TypeScript después
 //! de validar con Zod en `core`.
 
 use std::borrow::Cow;
+use std::ffi::{c_char, c_int, c_void};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+use libsqlite3_sys as ffi;
 
 use serde::Deserialize;
 use serde_json::{Number, Value};
 use sqlx::migrate::{Migration, MigrationSource, MigrationType, Migrator};
 use sqlx::sqlite::{
-    SqliteArguments, SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions,
-    SqliteRow,
+    SqliteArguments, SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePool,
+    SqlitePoolOptions, SqliteRow,
 };
 use sqlx::{Column, Row, TypeInfo, ValueRef};
 
@@ -47,9 +59,15 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 ///
 /// Para agregar una: `pnpm --filter @mostrador-libre/db db:generate --name <nombre>`
 /// y sumarla aquí con la versión siguiente. Nunca editar una ya publicada:
-/// sqlx guarda su checksum y la app no abriría. Versión, descripción y SQL son
-/// los mismos que registraba el plugin `sql`, así sqlx reconoce las ya aplicadas.
-const MIGRATIONS: &[(i64, &str, &str)] = &[
+/// sqlx guarda su checksum y la app no abriría.
+///
+/// **Contrato de migraciones (ADR 0007):** versión, descripción y bytes del SQL
+/// son los mismos que registraba el plugin `sql` (`0000` → 1, `0001` → 2, …),
+/// así sqlx reconoce las ya aplicadas en las bases que ya existen. Las pruebas
+/// fijan sus checksums.
+type MigrationSpec = (i64, &'static str, &'static str);
+
+const MIGRATIONS: &[MigrationSpec] = &[
     (
         1,
         "esquema_base",
@@ -65,18 +83,24 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "precio_entero_seguro",
         include_str!("../../../../packages/db/drizzle/0002_precio_entero_seguro.sql"),
     ),
+    (
+        4,
+        "usuarios_pin",
+        include_str!("../../../../packages/db/drizzle/0003_usuarios_pin.sql"),
+    ),
 ];
 
-struct DrizzleMigrations;
+struct MigrationList(&'static [MigrationSpec]);
 
 type MigrationsFuture = std::pin::Pin<
     Box<dyn std::future::Future<Output = Result<Vec<Migration>, sqlx::error::BoxDynError>> + Send>,
 >;
 
-impl MigrationSource<'static> for DrizzleMigrations {
+impl MigrationSource<'static> for MigrationList {
     fn resolve(self) -> MigrationsFuture {
-        Box::pin(async {
-            Ok(MIGRATIONS
+        Box::pin(async move {
+            Ok(self
+                .0
                 .iter()
                 .map(|&(version, description, sql)| {
                     // `ReversibleUp` y con transacción: igual que el plugin `sql`.
@@ -152,15 +176,65 @@ fn first_keyword(sql: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// Una sentencia de `db_transaction` no puede abrir, cerrar ni partir la
-/// transacción: si mandara `COMMIT` en el medio, lo que sigue quedaría fuera.
-fn check_write_statement(sql: &str) -> Result<(), String> {
-    match first_keyword(sql).as_str() {
-        "begin" | "commit" | "end" | "rollback" | "savepoint" | "release" => Err(format!(
-            "No se permite controlar la transacción desde la interfaz: {sql}. \
-             Cada llamada a db_transaction ya es una transacción."
-        )),
-        _ => Ok(()),
+/// Autorizador: SQLite lo llama al preparar cada sentencia. Mientras la
+/// bandera de la conexión está prendida, niega el control de transacciones y
+/// salir del archivo (`ATTACH`, que `VACUUM INTO` usa por dentro).
+unsafe extern "C" fn deny_control_and_files(
+    user_data: *mut c_void,
+    action: c_int,
+    _arg1: *const c_char,
+    _arg2: *const c_char,
+    _database: *const c_char,
+    _trigger: *const c_char,
+) -> c_int {
+    // SAFETY: `user_data` apunta a un `AtomicBool` `'static` (ver `install_authorizer`).
+    let restricted = unsafe { &*(user_data as *const AtomicBool) };
+    if !restricted.load(Ordering::SeqCst) {
+        return ffi::SQLITE_OK;
+    }
+    match action {
+        ffi::SQLITE_TRANSACTION | ffi::SQLITE_SAVEPOINT | ffi::SQLITE_ATTACH | ffi::SQLITE_DETACH => {
+            ffi::SQLITE_DENY
+        }
+        _ => ffi::SQLITE_OK,
+    }
+}
+
+/// Instala el autorizador en una conexión, para siempre, con su bandera.
+async fn install_authorizer(
+    conn: &mut SqliteConnection,
+    restricted: &'static AtomicBool,
+) -> Result<(), sqlx::Error> {
+    let mut handle = conn.lock_handle().await?;
+    let raw = handle.as_raw_handle().as_ptr();
+    // SAFETY: `raw` es la conexión viva que tenemos bloqueada y `restricted` es
+    // `'static`, así que vive más que la conexión.
+    unsafe {
+        ffi::sqlite3_set_authorizer(
+            raw,
+            Some(deny_control_and_files),
+            restricted as *const AtomicBool as *mut c_void,
+        );
+    }
+    Ok(())
+}
+
+/// Las conexiones de lectura: el autorizador siempre prendido.
+static READERS_RESTRICTED: AtomicBool = AtomicBool::new(true);
+
+/// Prende la bandera y la apaga al soltarse, también si se cancela el futuro.
+struct Restricted(&'static AtomicBool);
+
+impl Restricted {
+    fn on(flag: &'static AtomicBool) -> Self {
+        flag.store(true, Ordering::SeqCst);
+        Self(flag)
+    }
+}
+
+impl Drop for Restricted {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
     }
 }
 
@@ -232,13 +306,39 @@ fn row_to_json(row: &SqliteRow) -> Result<ResultRow, String> {
 }
 
 fn sql_error(error: sqlx::Error) -> String {
-    error.to_string()
+    let text = error.to_string();
+    if text.contains("not authorized") {
+        format!(
+            "SQL no permitido: la interfaz no puede controlar la transacción ni abrir \
+             otros archivos (BEGIN, COMMIT, SAVEPOINT, ATTACH, VACUUM INTO...). {text}"
+        )
+    } else {
+        text
+    }
+}
+
+/// Corre las sentencias recibidas, en orden, sobre la conexión de la transacción.
+async fn run_statements(
+    conn: &mut SqliteConnection,
+    prepared: &[(&str, Vec<Param>)],
+) -> Result<Vec<Vec<ResultRow>>, String> {
+    let mut results = Vec::with_capacity(prepared.len());
+    for (sql, params) in prepared {
+        let rows = bind_all(sql, params)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(sql_error)?;
+        results.push(rows.iter().map(row_to_json).collect::<Result<Vec<_>, _>>()?);
+    }
+    Ok(results)
 }
 
 /// La base abierta: una conexión de escritura y varias de solo lectura.
 pub struct Database {
     writer: SqlitePool,
     readers: SqlitePool,
+    /// Bandera del autorizador de la conexión de escritura.
+    writer_restricted: &'static AtomicBool,
 }
 
 impl Database {
@@ -246,6 +346,10 @@ impl Database {
     /// deja WAL y las claves foráneas activas. Falla si alguna no queda así o
     /// si una migración ya aplicada cambió.
     pub async fn open(path: &Path) -> Result<Self, String> {
+        Self::open_with(path, MIGRATIONS).await
+    }
+
+    async fn open_with(path: &Path, migrations: &'static [MigrationSpec]) -> Result<Self, String> {
         let options = SqliteConnectOptions::new()
             .filename(path)
             .create_if_missing(true)
@@ -255,14 +359,21 @@ impl Database {
 
         // SQLite admite un solo escritor a la vez: con una conexión, las
         // escrituras quedan en fila sin candados en TypeScript.
+        // Una bandera por base abierta (en la app, una sola). Vive para siempre
+        // porque el autorizador la lee mientras exista la conexión.
+        let writer_restricted: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
         let writer = SqlitePoolOptions::new()
             .min_connections(1)
             .max_connections(1)
+            .after_connect(move |conn, _| {
+                Box::pin(async move { install_authorizer(conn, writer_restricted).await })
+            })
             .connect_with(options.clone())
             .await
             .map_err(|e| format!("No se pudo abrir la base: {e}"))?;
 
-        Migrator::new(DrizzleMigrations)
+        // Las migraciones corren con la bandera apagada: son SQL nuestro, fijo.
+        Migrator::new(MigrationList(migrations))
             .await
             .map_err(|e| format!("No se pudieron leer las migraciones: {e}"))?
             .run(&writer)
@@ -272,11 +383,18 @@ impl Database {
         // Las de lectura se abren después: la base y su archivo WAL ya existen.
         let readers = SqlitePoolOptions::new()
             .max_connections(READ_CONNECTIONS)
+            .after_connect(|conn, _| {
+                Box::pin(async move { install_authorizer(conn, &READERS_RESTRICTED).await })
+            })
             .connect_with(options.create_if_missing(false).read_only(true))
             .await
             .map_err(|e| format!("No se pudo abrir la base para leer: {e}"))?;
 
-        let database = Self { writer, readers };
+        let database = Self {
+            writer,
+            readers,
+            writer_restricted,
+        };
         database.verify_settings().await?;
         Ok(database)
     }
@@ -319,7 +437,6 @@ impl Database {
         // Todo se revisa antes de empezar: un valor inválido no abre la transacción.
         let mut prepared = Vec::with_capacity(statements.len());
         for statement in statements {
-            check_write_statement(&statement.sql)?;
             prepared.push((statement.sql.as_str(), parse_params(&statement.params)?));
         }
         if prepared.is_empty() {
@@ -327,30 +444,24 @@ impl Database {
         }
 
         // `begin` toma la única conexión de escritura y la retiene hasta el
-        // commit o el rollback. Si esta función termina antes (error o panic),
-        // sqlx deshace la transacción al soltarla.
+        // commit o el rollback.
         let mut tx = self.writer.begin().await.map_err(sql_error)?;
-        let mut results = Vec::with_capacity(prepared.len());
-        for (sql, params) in &prepared {
-            match bind_all(sql, params).fetch_all(&mut *tx).await {
-                Ok(rows) => {
-                    let rows = rows.iter().map(row_to_json).collect::<Result<Vec<_>, _>>();
-                    match rows {
-                        Ok(rows) => results.push(rows),
-                        Err(error) => {
-                            tx.rollback().await.map_err(sql_error)?;
-                            return Err(error);
-                        }
-                    }
-                }
-                Err(error) => {
-                    tx.rollback().await.map_err(sql_error)?;
-                    return Err(sql_error(error));
-                }
+        // Declarada DESPUÉS de `tx`: si el futuro se cancela (se cierra la
+        // ventana), se suelta antes que `tx`, y el ROLLBACK automático de sqlx
+        // corre con la bandera apagada en vez de ser rechazado.
+        let restricted = Restricted::on(self.writer_restricted);
+        let result = run_statements(&mut tx, &prepared).await;
+        drop(restricted);
+        match result {
+            Ok(rows) => {
+                tx.commit().await.map_err(sql_error)?;
+                Ok(rows)
+            }
+            Err(error) => {
+                tx.rollback().await.map_err(sql_error)?;
+                Err(error)
             }
         }
-        tx.commit().await.map_err(sql_error)?;
-        Ok(results)
     }
 
     /// Cierra las conexiones (al salir de la app): SQLite vuelca el WAL al archivo.

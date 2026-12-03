@@ -32,13 +32,13 @@ function insertProduct(sqlite: DatabaseSync, overrides: Record<string, string> =
 }
 
 describe("migraciones", () => {
-  it("la primera migración crea settings y products", () => {
+  it("aplica el esquema base y las migraciones posteriores", () => {
     expect(migrations()[0]).toMatchObject({ version: 1, tag: "0000_esquema_base" });
     const tables = t.sqlite
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
       .all()
       .map((row) => row.name);
-    expect(tables).toEqual(["products", "settings"]);
+    expect(tables).toEqual(["products", "settings", "users"]);
   });
 
   it("products tiene las columnas del issue", () => {
@@ -59,7 +59,7 @@ describe("migraciones", () => {
     for (const migration of migrations()) {
       expect(migration.sql).not.toMatch(/\b(real|float|double|numeric|decimal)\b/i);
     }
-    for (const table of ["products", "settings"]) {
+    for (const table of ["products", "settings", "users"]) {
       for (const column of columns(t.sqlite, table)) {
         expect(["TEXT", "INTEGER"]).toContain(column.type);
       }

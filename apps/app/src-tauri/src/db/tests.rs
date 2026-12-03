@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::{json, Value};
 
-use super::{first_keyword, Database, Statement, MIGRATIONS};
+use sqlx::{Connection, Executor, SqliteConnection};
+
+use super::{first_keyword, ready, Database, DatabaseState, MigrationSpec, Statement, MIGRATIONS};
 
 struct TempDir(PathBuf);
 
@@ -249,10 +251,12 @@ fn rows_keep_columns_in_order_even_with_repeated_names() {
 }
 
 #[test]
-fn db_transaction_cannot_open_close_or_split_the_transaction() {
+fn the_received_sql_cannot_close_the_transaction_or_leave_the_file() {
     block_on(async {
         let dir = TempDir::new();
         let db = Database::open(&dir.database()).await.unwrap();
+        let other = dir.0.join("otra.db");
+        let attach = format!("ATTACH '{}' AS otra", other.display());
         for control in [
             "BEGIN",
             "commit",
@@ -260,14 +264,86 @@ fn db_transaction_cannot_open_close_or_split_the_transaction() {
             "/* x */ rollback",
             "savepoint sp1",
             "release sp1",
+            // Un COMMIT escondido en un texto con varias sentencias.
+            "insert into settings (id, key, value, created_at, updated_at) values ('s', 'k', 'v', 1, 1); commit",
+            attach.as_str(),
+            "detach otra",
         ] {
             let error = db
                 .transaction(&[product("p1", json!(1)), statement(control, json!([]))])
                 .await
                 .expect_err(&format!("aceptó {control}"));
-            assert!(error.contains("transacción"), "{control}: {error}");
+            assert!(error.contains("SQL no permitido"), "{control}: {error}");
         }
-        assert_eq!(count(&db, "products").await, 0);
+        assert_eq!(count(&db, "products").await, 0, "quedó una escritura a medias");
+        assert_eq!(count(&db, "settings").await, 0, "el COMMIT escondido guardó algo");
+        assert!(!other.exists(), "ATTACH creó otro archivo");
+
+        // Después, una escritura normal entra entera.
+        db.transaction(&[product("p1", json!(1)), product("p2", json!(2))])
+            .await
+            .unwrap();
+        assert_eq!(count(&db, "products").await, 2);
+        db.close().await;
+    });
+}
+
+#[test]
+fn the_read_channel_cannot_copy_or_attach_other_files() {
+    block_on(async {
+        let dir = TempDir::new();
+        let db = Database::open(&dir.database()).await.unwrap();
+        let copy = dir.0.join("copia.db");
+        let other = dir.0.join("otra.db");
+        // Empiezan como consulta para pasar el primer filtro: los frena el autorizador.
+        for sql in [
+            format!("select 1; VACUUM INTO '{}'", copy.display()),
+            format!("select 1; ATTACH '{}' AS otra", other.display()),
+            "select 1; BEGIN".to_string(),
+        ] {
+            let error = db
+                .select(&sql, &[])
+                .await
+                .expect_err(&format!("db_select aceptó: {sql}"));
+            assert!(error.contains("SQL no permitido"), "{sql}: {error}");
+        }
+        assert!(!copy.exists(), "VACUUM INTO creó una copia de la base");
+        assert!(!other.exists(), "ATTACH creó otro archivo");
+        db.close().await;
+    });
+}
+
+#[test]
+fn a_cancelled_transaction_rolls_back_and_frees_the_writer() {
+    block_on(async {
+        let dir = TempDir::new();
+        let db = Database::open(&dir.database()).await.unwrap();
+
+        // Un producto y después una consulta lenta: el futuro se cancela en el
+        // medio, con el producto ya escrito dentro de la transacción.
+        let slow = statement(
+            "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c \
+             LIMIT 20000000) SELECT count(*) FROM c",
+            json!([]),
+        );
+        let statements = [product("p1", json!(1250)), slow];
+        let cancelled = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            db.transaction(&statements),
+        )
+        .await;
+        assert!(cancelled.is_err(), "la transacción debía cancelarse a mitad de camino");
+        assert!(
+            !db.writer_restricted.load(std::sync::atomic::Ordering::SeqCst),
+            "la bandera quedó prendida"
+        );
+
+        // El ROLLBACK automático corrió: el mismo escritor guarda el mismo id.
+        db.transaction(&[product("p1", json!(500))])
+            .await
+            .expect("el escritor quedó trabado después de la cancelación");
+        let rows = db.select("select price_minor from products", &[]).await.unwrap();
+        assert_eq!(rows, vec![vec![json!(500)]]);
         db.close().await;
     });
 }
@@ -337,4 +413,151 @@ fn first_keyword_skips_spaces_and_comments() {
     assert_eq!(first_keyword("-- uno\n/* dos */\n\tWith x as (select 1) select * from x"), "with");
     assert_eq!(first_keyword("/* sin cerrar"), "");
     assert_eq!(first_keyword(""), "");
+}
+
+/// Checksums SHA-384 de los bytes de cada migración, como los guarda sqlx en
+/// `_sqlx_migrations`. Si una prueba falla aquí, alguien editó una migración ya
+/// publicada: no se hace, se crea otra (ADR 0007, contrato de migraciones).
+const CHECKSUMS: &[(i64, &str)] = &[
+    (1, "CB42C2A8CAA28A3890B1658B94A1EA06B89688934196933717AC0D2A67756857C2074CE014D3109B0B9A8939F91198AE"),
+    (2, "1E946432D0EAED8A0574776DFCFF4EC78C79F48B1FE7836851FF825DF290BFF3AF7F91D9F5DDFD5FFF0E5125727A66F7"),
+    (3, "C48D3310D0DFF286625CE4F0BF4DEA7EBC1BDB92A6C6F71C0F7EAAFDB4029E871B9FE95FF1B4ED3744BC51C898A19EDE"),
+    (4, "A96B5E60A3F957C76B07999F593B81972EDF363512BB0F2F164BEEF4923E6426574FC7797C7331C307FE5DE0205BE26A"),
+];
+
+#[test]
+fn every_published_migration_keeps_its_version_and_bytes() {
+    block_on(async {
+        let dir = TempDir::new();
+        let db = Database::open(&dir.database()).await.unwrap();
+        let rows = db
+            .select("select version, hex(checksum) from _sqlx_migrations order by version", &[])
+            .await
+            .unwrap();
+        let expected: Vec<Vec<Value>> = CHECKSUMS
+            .iter()
+            .map(|&(version, checksum)| vec![json!(version), json!(checksum)])
+            .collect();
+        assert_eq!(rows, expected);
+        db.close().await;
+    });
+}
+
+/// Arma, sin pasar por `Database`, una base como la dejaba el plugin `sql` en
+/// una PC donde corrieron las versiones 1 a 3: cada migración en su
+/// transacción y su fila en `_sqlx_migrations` (la misma tabla que crea sqlx).
+async fn plugin_database(path: &std::path::Path) {
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(true);
+    let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+    conn.execute(
+        "CREATE TABLE _sqlx_migrations (
+            version BIGINT PRIMARY KEY,
+            description TEXT NOT NULL,
+            installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            success BOOLEAN NOT NULL,
+            checksum BLOB NOT NULL,
+            execution_time BIGINT NOT NULL
+        )",
+    )
+    .await
+    .unwrap();
+    for (&(version, description, sql), &(_, checksum)) in MIGRATIONS.iter().zip(CHECKSUMS).take(3) {
+        let mut tx = conn.begin().await.unwrap();
+        tx.execute(sql).await.unwrap();
+        tx.execute(
+            format!(
+                "INSERT INTO _sqlx_migrations (version, description, installed_on, success, checksum, execution_time) \
+                 VALUES ({version}, '{description}', '2026-11-01 10:00:00', 1, x'{checksum}', 1)"
+            )
+            .as_str(),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+    conn.execute(
+        "INSERT INTO products (id, name, barcode, sale_unit, price_minor, currency, active, created_at, updated_at) \
+         VALUES ('viejo', 'Yerba', '779', 'unit', 3500, 'ARS', 1, 1000, 1000)",
+    )
+    .await
+    .unwrap();
+    conn.close().await.unwrap();
+}
+
+#[test]
+fn a_database_created_by_the_plugin_keeps_its_data_and_only_gets_new_migrations() {
+    block_on(async {
+        let dir = TempDir::new();
+        plugin_database(&dir.database()).await;
+
+        // Migra: solo aplica la 4 y conserva los datos.
+        let db = Database::open(&dir.database()).await.unwrap();
+        let installed = "select version, installed_on from _sqlx_migrations order by version";
+        let before = db.select(installed, &[]).await.unwrap();
+        assert_eq!(before.len(), 4);
+        for row in &before[..3] {
+            assert_eq!(row[1], json!("2026-11-01 10:00:00"), "reaplicó {row:?}");
+        }
+        let rows = db
+            .select("select id, price_minor, currency from products", &[])
+            .await
+            .unwrap();
+        assert_eq!(rows, vec![vec![json!("viejo"), json!(3500), json!("ARS")]]);
+        assert_eq!(count(&db, "users").await, 0);
+        db.close().await;
+
+        // Reabre sin reaplicar nada.
+        let db = Database::open(&dir.database()).await.unwrap();
+        assert_eq!(db.select(installed, &[]).await.unwrap(), before);
+        assert_eq!(count(&db, "products").await, 1);
+        db.close().await;
+    });
+}
+
+#[test]
+fn a_failed_migration_rolls_back_and_the_app_does_not_open() {
+    block_on(async {
+        let dir = TempDir::new();
+        plugin_database(&dir.database()).await;
+
+        // Una migración nueva que crea una tabla y después falla.
+        let mut broken = MIGRATIONS.to_vec();
+        broken.push((
+            5,
+            "rota",
+            "CREATE TABLE half_done (id TEXT);\nINSERT INTO no_existe VALUES (1);",
+        ));
+        let broken: &'static [MigrationSpec] = Box::leak(broken.into_boxed_slice());
+
+        let state: DatabaseState = Database::open_with(&dir.database(), broken).await;
+        let error = state.as_ref().err().expect("debía fallar").clone();
+        assert!(error.contains("migración"), "{error}");
+        // Sin base, los comandos devuelven ese error: la app no se habilita.
+        assert_eq!(ready(&state).err(), Some(error));
+
+        // La migración rota no dejó nada; la 4, que sí estaba bien, quedó.
+        let options = sqlx::sqlite::SqliteConnectOptions::new().filename(dir.database());
+        let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+        let half: i64 = sqlx::query_scalar(
+            "select count(*) from sqlite_master where name = 'half_done'",
+        )
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+        assert_eq!(half, 0, "quedó la tabla de la migración que falló");
+        let versions: Vec<i64> =
+            sqlx::query_scalar("select version from _sqlx_migrations order by version")
+                .fetch_all(&mut conn)
+                .await
+                .unwrap();
+        assert_eq!(versions, vec![1, 2, 3, 4]);
+        let products: i64 = sqlx::query_scalar("select count(*) from products")
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+        assert_eq!(products, 1);
+        conn.close().await.unwrap();
+    });
 }
