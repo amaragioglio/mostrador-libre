@@ -6,7 +6,7 @@ import { test as base } from "@playwright/test";
 
 interface TestStorage {
   sqlite: DatabaseSync;
-  failNext: "read" | "write" | undefined;
+  failNext: "read" | "rateRead" | "write" | undefined;
   writeDelay: number;
 }
 
@@ -39,7 +39,12 @@ export const test = base.extend<{ storage: TestStorage }>({
         const query = args.query ?? "";
         const write = /^(insert|update)/i.test(query);
         const read = /^select .* from "products"/i.test(query);
-        if ((write && storage.failNext === "write") || (read && storage.failNext === "read")) {
+        const rateRead = /^select .* from "exchange_rates"/i.test(query);
+        if (
+          (write && storage.failNext === "write") ||
+          (read && storage.failNext === "read") ||
+          (rateRead && storage.failNext === "rateRead")
+        ) {
           if (write) storage.failNext = undefined;
           throw new Error("Error simulado del disco");
         }

@@ -35,6 +35,7 @@ describe("base de traducciones", () => {
       database: es.database,
       catalog: es.catalog,
       sale: es.sale,
+      checkout: es.checkout,
       exchangeRate: es.exchangeRate,
       catalogImport: es.catalogImport,
       users: es.users,
