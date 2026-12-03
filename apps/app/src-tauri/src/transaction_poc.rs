@@ -80,7 +80,12 @@ fn sale_header() -> Statement {
     }
 }
 
-fn line(id: &'static str, product: &'static str, quantity_milli: i64, subtotal_minor: i64) -> Statement {
+fn line(
+    id: &'static str,
+    product: &'static str,
+    quantity_milli: i64,
+    subtotal_minor: i64,
+) -> Statement {
     Statement {
         sql: INSERT_LINE,
         params: vec![
