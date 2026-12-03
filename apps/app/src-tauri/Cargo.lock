@@ -2143,6 +2143,7 @@ dependencies = [
 name = "mostrador-libre"
 version = "0.1.0"
 dependencies = [
+ "sqlx",
  "tauri",
  "tauri-build",
  "tauri-plugin-sql",
