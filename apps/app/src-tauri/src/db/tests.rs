@@ -428,6 +428,7 @@ const CHECKSUMS: &[(i64, &str)] = &[
     (2, "1E946432D0EAED8A0574776DFCFF4EC78C79F48B1FE7836851FF825DF290BFF3AF7F91D9F5DDFD5FFF0E5125727A66F7"),
     (3, "C48D3310D0DFF286625CE4F0BF4DEA7EBC1BDB92A6C6F71C0F7EAAFDB4029E871B9FE95FF1B4ED3744BC51C898A19EDE"),
     (4, "A96B5E60A3F957C76B07999F593B81972EDF363512BB0F2F164BEEF4923E6426574FC7797C7331C307FE5DE0205BE26A"),
+    (5, "024DA9F32C3651776E0219CC0B9C1F929C6AECF489D8AE2589A553A8CB60DFE807126D2A2306D7683BF1F46884E6CF38"),
 ];
 
 #[test]
@@ -497,11 +498,11 @@ fn a_database_created_by_the_plugin_keeps_its_data_and_only_gets_new_migrations(
         let dir = TempDir::new();
         plugin_database(&dir.database()).await;
 
-        // Migra: solo aplica la 4 y conserva los datos.
+        // Migra: solo aplica las que faltan (4 en adelante) y conserva los datos.
         let db = Database::open(&dir.database()).await.unwrap();
         let installed = "select version, installed_on from _sqlx_migrations order by version";
         let before = db.select(installed, &[]).await.unwrap();
-        assert_eq!(before.len(), 4);
+        assert_eq!(before.len(), MIGRATIONS.len());
         for row in &before[..3] {
             assert_eq!(row[1], json!("2026-11-01 10:00:00"), "reaplicó {row:?}");
         }
@@ -529,8 +530,9 @@ fn a_failed_migration_rolls_back_and_the_app_does_not_open() {
 
         // Una migración nueva que crea una tabla y después falla.
         let mut broken = MIGRATIONS.to_vec();
+        let next = MIGRATIONS.len() as i64 + 1;
         broken.push((
-            5,
+            next,
             "rota",
             "CREATE TABLE half_done (id TEXT);\nINSERT INTO no_existe VALUES (1);",
         ));
@@ -542,7 +544,7 @@ fn a_failed_migration_rolls_back_and_the_app_does_not_open() {
         // Sin base, los comandos devuelven ese error: la app no se habilita.
         assert_eq!(ready(&state).err(), Some(error));
 
-        // La migración rota no dejó nada; la 4, que sí estaba bien, quedó.
+        // La migración rota no dejó nada; las anteriores, que sí estaban bien, quedaron.
         let options = sqlx::sqlite::SqliteConnectOptions::new().filename(dir.database());
         let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
         let half: i64 = sqlx::query_scalar(
@@ -557,7 +559,8 @@ fn a_failed_migration_rolls_back_and_the_app_does_not_open() {
                 .fetch_all(&mut conn)
                 .await
                 .unwrap();
-        assert_eq!(versions, vec![1, 2, 3, 4]);
+        let expected: Vec<i64> = MIGRATIONS.iter().map(|&(version, _, _)| version).collect();
+        assert_eq!(versions, expected);
         let products: i64 = sqlx::query_scalar("select count(*) from products")
             .fetch_one(&mut conn)
             .await

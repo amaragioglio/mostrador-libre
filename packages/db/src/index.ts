@@ -16,6 +16,14 @@ export {
   type SqlRow,
   type SqlStatement,
 } from "./client";
+export {
+  type ExchangeRateInput,
+  getExchangeRateForDate,
+  type SavedExchangeRate,
+  type SaveExchangeRateOptions,
+  saveExchangeRate,
+  toLocalIsoDate,
+} from "./exchange-rates";
 export { uuidv7 } from "./id";
 export {
   createProduct,

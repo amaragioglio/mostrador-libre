@@ -94,6 +94,11 @@ const MIGRATIONS: &[MigrationSpec] = &[
         "usuarios_pin",
         include_str!("../../../../packages/db/drizzle/0003_usuarios_pin.sql"),
     ),
+    (
+        5,
+        "tasa_del_dia",
+        include_str!("../../../../packages/db/drizzle/0004_tasa_del_dia.sql"),
+    ),
 ];
 
 struct MigrationList(&'static [MigrationSpec]);

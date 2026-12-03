@@ -47,6 +47,18 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      # Reutiliza dependencias y el wrapper para reducir descargas de Maven Central.
+      # Si cambia la configuración, Gradle completa lo que falte desde la caché previa.
+      - name: Caché de Gradle
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-android-${{ runner.os }}-
+
       - name: Preparar herramientas del SDK de Android
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
