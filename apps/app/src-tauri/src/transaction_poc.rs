@@ -605,12 +605,22 @@ fn a_commit_queued_before_cancelling_never_runs_unprotected() {
         let statements = vec![sale_header(), raw("COMMIT")];
         let mut pending = Box::pin(run_transaction(&writer, &statements));
         let reached = tokio::task::spawn_blocking(move || reached_rx.recv());
-        tokio::select! {
-            result = &mut pending => panic!("terminó antes de la pausa: {result:?}"),
-            signal = reached => signal.unwrap().unwrap(),
-        }
-        // Se cancela con el COMMIT ya en manos del hilo de SQLite, y después
-        // se lo deja seguir: tiene que decidir con la protección prendida.
+        // Espera la pausa sin dejar de mover el futuro (sin `tokio::select!`,
+        // para no sumar crates).
+        let mut reached = reached;
+        std::future::poll_fn(|cx| {
+            use std::future::Future;
+            use std::task::Poll;
+            if let Poll::Ready(result) = pending.as_mut().poll(cx) {
+                panic!("terminó antes de la pausa: {result:?}");
+            }
+            match std::pin::Pin::new(&mut reached).poll(cx) {
+                Poll::Ready(signal) => Poll::Ready(signal.unwrap().unwrap()),
+                Poll::Pending => Poll::Pending,
+            }
+        })
+        .await; // Se cancela con el COMMIT ya en manos del hilo de SQLite, y después
+                // se lo deja seguir: tiene que decidir con la protección prendida.
         drop(pending);
         resume_tx.send(()).unwrap();
 
