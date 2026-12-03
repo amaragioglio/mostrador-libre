@@ -5,6 +5,8 @@ import { useMemo, useState } from "react";
 import { messages } from "@/i18n";
 import { Catalog } from "./catalog/Catalog";
 import { ExchangeRatePanel } from "./exchange-rate/ExchangeRatePanel";
+import { sampleSale, sampleStore } from "./ticket/sample-sale";
+import { TicketPreview } from "./ticket/TicketPreview";
 import { UserAccess, UserManagement } from "./users/UserAccess";
 
 export function App({ database }: { database: Database }) {
@@ -12,6 +14,8 @@ export function App({ database }: { database: Database }) {
   const authentication = useMemo(() => createAuthentication(database), [database]);
   const [session, setSession] = useState<UserSession>();
   const [showUsers, setShowUsers] = useState(false);
+  const [showTicket, setShowTicket] = useState(false);
+  const demoSale = useMemo(() => sampleSale(), []);
   const [theme, setTheme] = useState<"light" | "dark">(() =>
     typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches
       ? "dark"
@@ -63,9 +67,18 @@ export function App({ database }: { database: Database }) {
                   {showUsers ? messages.catalog.title : messages.users.manage}
                 </Button>
               )}
+              <Button
+                variant="outline"
+                aria-pressed={showTicket}
+                onClick={() => setShowTicket(!showTicket)}
+              >
+                {showTicket ? messages.catalog.title : messages.ticket.title}
+              </Button>
             </div>
             {showUsers && canPerform(session.user, "user.manage") ? (
               <UserManagement authentication={authentication} session={session} />
+            ) : showTicket ? (
+              <TicketPreview sale={demoSale} store={sampleStore} />
             ) : (
               <>
                 <ExchangeRatePanel database={database} />

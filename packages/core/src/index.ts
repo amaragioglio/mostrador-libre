@@ -6,5 +6,6 @@ export * from "./catalog/product";
 export * from "./money/index";
 export * from "./sale/index";
 export * from "./settings/setting";
+export * from "./ticket/index";
 export * from "./users/pin";
 export * from "./users/user";
