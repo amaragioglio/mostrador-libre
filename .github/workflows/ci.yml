@@ -46,3 +46,9 @@ jobs:
 
       - name: Pruebas
         run: pnpm test
+
+      - name: Instalar Chromium para probar el catálogo
+        run: pnpm --filter @mostrador-libre/app exec playwright install --with-deps chromium
+
+      - name: Probar el flujo del catálogo en escritorio y móvil
+        run: pnpm --filter @mostrador-libre/app test:e2e
