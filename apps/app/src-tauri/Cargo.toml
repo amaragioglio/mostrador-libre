@@ -23,3 +23,11 @@ serde_json = "1"
 # que usaba el plugin `sql`, con solo SQLite, tokio (el runtime de Tauri) y el
 # migrador, que guarda en `_sqlx_migrations` igual que antes.
 sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio", "migrate"] }
+# El autorizador de SQLite (sqlite3_set_authorizer) que reserva a Rust el control
+# de la transacción y no deja salir del archivo. Es la misma versión que ya usa
+# sqlx: no suma crates nuevos.
+libsqlite3-sys = "0.30"
+
+[dev-dependencies]
+# Para cancelar una transacción a mitad de camino en las pruebas (ya está en el lock).
+tokio = { version = "1", features = ["time"] }

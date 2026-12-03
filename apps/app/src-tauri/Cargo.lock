@@ -2107,11 +2107,13 @@ dependencies = [
 name = "mostrador-libre"
 version = "0.1.0"
 dependencies = [
+ "libsqlite3-sys",
  "serde",
  "serde_json",
  "sqlx",
  "tauri",
  "tauri-build",
+ "tokio",
 ]
 
 [[package]]
