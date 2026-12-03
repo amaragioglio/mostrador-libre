@@ -31,6 +31,33 @@ function insertProduct(sqlite: DatabaseSync, overrides: Record<string, string> =
   );
 }
 
+const EXCHANGE_RATE_COLUMNS = [
+  "id",
+  "from",
+  "to",
+  "rate",
+  "effective_at",
+  "created_at",
+  "updated_at",
+];
+
+function insertExchangeRate(sqlite: DatabaseSync, overrides: Record<string, string> = {}) {
+  const row: Record<string, string> = {
+    id: "'r1'",
+    from: "'USD'",
+    to: "'VES'",
+    rate: "'36.5'",
+    effective_at: String(NOW),
+    created_at: String(NOW),
+    updated_at: String(NOW),
+    ...overrides,
+  };
+  // `from` y `to` son palabras reservadas de SQLite: se escriben entre comillas.
+  const columns = EXCHANGE_RATE_COLUMNS.map((name) => `"${name}"`).join(", ");
+  const placeholders = EXCHANGE_RATE_COLUMNS.map((name) => row[name]).join(", ");
+  sqlite.exec(`INSERT INTO exchange_rates (${columns}) VALUES (${placeholders})`);
+}
+
 describe("migraciones", () => {
   it("la primera migración crea settings y products", () => {
     expect(migrations()[0]).toMatchObject({ version: 1, tag: "0000_esquema_base" });
@@ -38,7 +65,7 @@ describe("migraciones", () => {
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
       .all()
       .map((row) => row.name);
-    expect(tables).toEqual(["products", "settings"]);
+    expect(tables).toEqual(["exchange_rates", "products", "settings"]);
   });
 
   it("products tiene las columnas del issue", () => {
@@ -59,7 +86,7 @@ describe("migraciones", () => {
     for (const migration of migrations()) {
       expect(migration.sql).not.toMatch(/\b(real|float|double|numeric|decimal)\b/i);
     }
-    for (const table of ["products", "settings"]) {
+    for (const table of ["exchange_rates", "products", "settings"]) {
       for (const column of columns(t.sqlite, table)) {
         expect(["TEXT", "INTEGER"]).toContain(column.type);
       }
@@ -132,6 +159,74 @@ describe("migraciones", () => {
         );
       insert("s1");
       expect(() => insert("s2")).toThrow(/UNIQUE/);
+    });
+  });
+
+  describe("tasa del día (migración 0003)", () => {
+    it("exchange_rates tiene las columnas del issue", () => {
+      expect(columns(t.sqlite, "exchange_rates")).toEqual([
+        expect.objectContaining({ name: "id", type: "TEXT" }),
+        expect.objectContaining({ name: "from", type: "TEXT" }),
+        expect.objectContaining({ name: "to", type: "TEXT" }),
+        expect.objectContaining({ name: "rate", type: "TEXT" }),
+        expect.objectContaining({ name: "effective_at", type: "INTEGER" }),
+        expect.objectContaining({ name: "created_by", type: "TEXT" }),
+        expect.objectContaining({ name: "created_at", type: "INTEGER" }),
+        expect.objectContaining({ name: "updated_at", type: "INTEGER" }),
+      ]);
+    });
+
+    it("la tasa tiene que ser texto decimal, nunca un float ni otro formato", () => {
+      for (const rate of ["'36,5'", "'abc'", "'-1'", "'1e5'", "'.5'", "'36.'", "''"]) {
+        expect(() => insertExchangeRate(t.sqlite, { rate })).toThrow(/CHECK/);
+      }
+      insertExchangeRate(t.sqlite, { rate: "'36.5'" });
+      expect(
+        t.sqlite.prepare("SELECT typeof(rate) AS type, rate FROM exchange_rates").get(),
+      ).toEqual({ type: "text", rate: "36.5" });
+      // Un número sin comillas cae a la afinidad TEXT y queda como "36.5", texto.
+      insertExchangeRate(t.sqlite, { id: "'r2'", rate: "36.5" });
+      expect(
+        t.sqlite
+          .prepare("SELECT typeof(rate) AS type, rate FROM exchange_rates WHERE id = 'r2'")
+          .get(),
+      ).toEqual({ type: "text", rate: "36.5" });
+    });
+
+    it("rechaza monedas no soportadas, iguales o vacías", () => {
+      for (const [from, to] of [
+        ["'XXX'", "'VES'"],
+        ["'USD'", "'xxx'"],
+        ["'USD'", "'USD'"],
+        ["''", "'VES'"],
+      ] as const) {
+        expect(() => insertExchangeRate(t.sqlite, { from, to })).toThrow(/CHECK/);
+      }
+    });
+
+    it("rechaza una vigencia que no es entero", () => {
+      expect(() => insertExchangeRate(t.sqlite, { effective_at: "'2026-12-01'" })).toThrow(/CHECK/);
+    });
+
+    it("la migración aplica sobre una base con datos de las versiones anteriores", () => {
+      const sqlite = new DatabaseSync(":memory:");
+      try {
+        const [first, second, third, fourth] = migrations();
+        sqlite.exec(first?.sql ?? "");
+        sqlite.exec(second?.sql ?? "");
+        sqlite.exec(third?.sql ?? "");
+        insertProduct(sqlite, { barcode: "'7790070012345'" });
+        sqlite.exec(fourth?.sql ?? "");
+        expect(
+          sqlite
+            .prepare(
+              "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'exchange_rates'",
+            )
+            .get(),
+        ).toEqual({ name: "exchange_rates" });
+      } finally {
+        sqlite.close();
+      }
     });
   });
 

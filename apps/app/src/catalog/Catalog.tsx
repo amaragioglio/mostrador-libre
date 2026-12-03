@@ -37,7 +37,7 @@ export function Catalog({ database }: { database: Database }) {
 
   const visible = filterProducts(products ?? [], query);
   return (
-    <>
+    <div data-testid="catalog">
       <div className="showcase-intro">
         <h1>{t.title}</h1>
         <p className="showcase-description">{t.description}</p>
@@ -111,6 +111,6 @@ export function Catalog({ database }: { database: Database }) {
           />
         )}
       </div>
-    </>
+    </div>
   );
 }

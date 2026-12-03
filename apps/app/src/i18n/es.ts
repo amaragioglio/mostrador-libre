@@ -121,13 +121,34 @@ export const es = {
       deactivate: "No se pudo desactivar el producto. Vuelve a intentarlo.",
     },
   },
+  exchangeRate: {
+    title: "Tasa del día",
+    description: "Carga la tasa de hoy para convertir entre dos monedas.",
+    from: "Moneda origen",
+    to: "Moneda destino",
+    rate: "Tasa",
+    rateHint: "Cuánto vale 1 moneda origen en la destino. Usa punto para los decimales: 36.5.",
+    save: "Guardar tasa",
+    saving: "Guardando…",
+    saved: "Tasa guardada",
+    current: "Tasa vigente",
+    notLoaded: "La tasa de hoy todavía no está cargada. Cárgala para no perder ventas.",
+    loading: "Cargando tasa…",
+    retry: "Volver a intentar",
+    errors: {
+      currency: "Elige una moneda de la lista.",
+      sameCurrency: "Elige dos monedas distintas.",
+      rate: "Escribe una tasa válida, mayor que cero, con punto decimal (36.5).",
+      load: "No se pudo cargar la tasa. Vuelve a intentarlo.",
+      save: "No se pudo guardar la tasa. Vuelve a intentarlo.",
+    },
+  },
   database: {
     openErrorTitle: "No se pudo abrir la base de datos",
     openErrorHelp:
       "Cierra la app y vuelve a abrirla. Si el problema sigue, comparte este detalle con quien te da soporte:",
   },
 } as const;
-
 // `es` queda `as const` para que la base sea exacta, pero `Messages` ensancha
 // los textos a `string` (con `Stringify`, el mecanismo compartido): así una
 // variante regional puede cambiar una frase sin pelear con los literales.

@@ -65,6 +65,45 @@ export const settings = sqliteTable(
   ],
 );
 
+export const exchangeRates = sqliteTable(
+  "exchange_rates",
+  {
+    id: text("id").primaryKey(),
+    from: text("from").notNull(),
+    to: text("to").notNull(),
+    /** Tasa como texto decimal canónico con punto (p. ej. "36.5"). Nunca float. */
+    rate: text("rate").notNull(),
+    /** Desde cuándo vale la tasa, en milisegundos desde 1970 (UTC). */
+    effectiveAt: integer("effective_at", { mode: "timestamp_ms" }).notNull(),
+    /** Quién la cargó. Sin usuarios todavía (issue #38) queda null. */
+    createdBy: text("created_by"),
+    ...timestamps,
+  },
+  (table) => [
+    check("exchange_rates_currencies_differ", sql`${col(table.from)} != ${col(table.to)}`),
+    check("exchange_rates_from_is_supported", sql`${col(table.from)} in (${currencyList})`),
+    check("exchange_rates_to_is_supported", sql`${col(table.to)} in (${currencyList})`),
+    /*
+     * La tasa es texto, nunca un número con decimales: SQLite no tiene tipo
+     * decimal y un REAL perdería precisión (regla 1, ADR 0003). Se exige un
+     * decimal canónico con punto (el mismo que valida `exchangeRateSchema`).
+     */
+    check(
+      "exchange_rates_rate_is_text",
+      sql`typeof(${col(table.rate)}) = 'text'
+        and length(${col(table.rate)}) > 0
+        and ${col(table.rate)} not glob '*[^0-9.]*'
+        and ${col(table.rate)} not glob '*..*'
+        and ${col(table.rate)} not glob '.*'
+        and ${col(table.rate)} not glob '*.'`,
+    ),
+    check(
+      "exchange_rates_dates_are_integers",
+      sql`typeof(${col(table.createdAt)}) = 'integer' and typeof(${col(table.updatedAt)}) = 'integer' and typeof(${col(table.effectiveAt)}) = 'integer'`,
+    ),
+  ],
+);
+
 export const products = sqliteTable(
   "products",
   {

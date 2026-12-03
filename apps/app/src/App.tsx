@@ -3,6 +3,7 @@ import { Button } from "@mostrador-libre/ui";
 import { useState } from "react";
 import { messages } from "@/i18n";
 import { Catalog } from "./catalog/Catalog";
+import { ExchangeRatePanel } from "./exchange-rate/ExchangeRatePanel";
 
 export function App({ database }: { database: Database }) {
   const t = messages.showcase;
@@ -32,6 +33,7 @@ export function App({ database }: { database: Database }) {
         </Button>
       </header>
       <main className="showcase-main">
+        <ExchangeRatePanel database={database} />
         <Catalog database={database} />
       </main>
       <footer className="showcase-footer">

@@ -2,6 +2,13 @@
 // Las migraciones SQL viven en `drizzle/` y la app las aplica al arrancar.
 export { createDatabase, type Database, type SqlDriver, type SqlRow } from "./client";
 export { configureSqlite, DatabaseSetupError } from "./configure";
+export {
+  type ExchangeRateInput,
+  getExchangeRateForDate,
+  type SavedExchangeRate,
+  type SaveExchangeRateOptions,
+  saveExchangeRate,
+} from "./exchange-rates";
 export { uuidv7 } from "./id";
 export {
   createProduct,
