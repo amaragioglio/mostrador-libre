@@ -26,8 +26,15 @@
     {
       "idx": 3,
       "version": "6",
-      "when": 1796270751139,
-      "tag": "0003_tasa_del_dia",
+      "when": 1796270083216,
+      "tag": "0003_usuarios_pin",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796309465335,
+      "tag": "0004_tasa_del_dia",
       "breakpoints": true
     }
   ]

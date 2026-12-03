@@ -1,0 +1,410 @@
+{
+  "version": "6",
+  "dialect": "sqlite",
+  "id": "97a53435-ed6c-4f6d-860c-fda5bc9e8062",
+  "prevId": "f477cffb-fc72-40c6-82c4-c14c41faf083",
+  "tables": {
+    "exchange_rates": {
+      "name": "exchange_rates",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "from": {
+          "name": "from",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "to": {
+          "name": "to",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "rate": {
+          "name": "rate",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "effective_at": {
+          "name": "effective_at",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "exchange_rates_from_to_effective_idx": {
+          "name": "exchange_rates_from_to_effective_idx",
+          "columns": [
+            "from",
+            "to",
+            "effective_at"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "exchange_rates_currencies_differ": {
+          "name": "exchange_rates_currencies_differ",
+          "value": "\"from\" != \"to\""
+        },
+        "exchange_rates_from_is_supported": {
+          "name": "exchange_rates_from_is_supported",
+          "value": "\"from\" in ('ARS', 'BOB', 'BRL', 'CLP', 'COP', 'CRC', 'DOP', 'EUR', 'GTQ', 'HNL', 'MXN', 'NIO', 'PAB', 'PEN', 'PYG', 'USD', 'UYU', 'VES')"
+        },
+        "exchange_rates_to_is_supported": {
+          "name": "exchange_rates_to_is_supported",
+          "value": "\"to\" in ('ARS', 'BOB', 'BRL', 'CLP', 'COP', 'CRC', 'DOP', 'EUR', 'GTQ', 'HNL', 'MXN', 'NIO', 'PAB', 'PEN', 'PYG', 'USD', 'UYU', 'VES')"
+        },
+        "exchange_rates_rate_is_text": {
+          "name": "exchange_rates_rate_is_text",
+          "value": "typeof(\"rate\") = 'text'\n        and length(\"rate\") > 0\n        and \"rate\" not glob '*[^0-9.]*'\n        and \"rate\" not glob '*..*'\n        and \"rate\" not glob '.*'\n        and \"rate\" not glob '*.'\n        and instr(substr(\"rate\", instr(\"rate\", '.') + 1), '.') = 0\n        and \"rate\" glob '*[1-9]*'"
+        },
+        "exchange_rates_effective_at_is_date": {
+          "name": "exchange_rates_effective_at_is_date",
+          "value": "\"effective_at\" glob '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'"
+        },
+        "exchange_rates_timestamps_are_integers": {
+          "name": "exchange_rates_timestamps_are_integers",
+          "value": "typeof(\"created_at\") = 'integer' and typeof(\"updated_at\") = 'integer' and typeof(\"effective_at\") = 'text'"
+        }
+      }
+    },
+    "products": {
+      "name": "products",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "barcode": {
+          "name": "barcode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "sale_unit": {
+          "name": "sale_unit",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "price_minor": {
+          "name": "price_minor",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "currency": {
+          "name": "currency",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "active": {
+          "name": "active",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "products_active_barcode_unique": {
+          "name": "products_active_barcode_unique",
+          "columns": [
+            "barcode"
+          ],
+          "isUnique": true,
+          "where": "\"active\" = 1 and \"barcode\" is not null"
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "products_price_minor_is_cents": {
+          "name": "products_price_minor_is_cents",
+          "value": "typeof(\"price_minor\") = 'integer' and \"price_minor\" >= 0 and \"price_minor\" <= 9007199254740991"
+        },
+        "products_sale_unit_is_known": {
+          "name": "products_sale_unit_is_known",
+          "value": "\"sale_unit\" in ('unit', 'kg', 'l')"
+        },
+        "products_currency_is_supported": {
+          "name": "products_currency_is_supported",
+          "value": "\"currency\" in ('ARS', 'BOB', 'BRL', 'CLP', 'COP', 'CRC', 'DOP', 'EUR', 'GTQ', 'HNL', 'MXN', 'NIO', 'PAB', 'PEN', 'PYG', 'USD', 'UYU', 'VES')"
+        },
+        "products_active_is_boolean": {
+          "name": "products_active_is_boolean",
+          "value": "\"active\" in (0, 1)"
+        },
+        "products_timestamps_are_integers": {
+          "name": "products_timestamps_are_integers",
+          "value": "typeof(\"created_at\") = 'integer' and typeof(\"updated_at\") = 'integer'"
+        }
+      }
+    },
+    "settings": {
+      "name": "settings",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "value": {
+          "name": "value",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "settings_key_unique": {
+          "name": "settings_key_unique",
+          "columns": [
+            "key"
+          ],
+          "isUnique": true
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "settings_timestamps_are_integers": {
+          "name": "settings_timestamps_are_integers",
+          "value": "typeof(\"created_at\") = 'integer' and typeof(\"updated_at\") = 'integer'"
+        }
+      }
+    },
+    "users": {
+      "name": "users",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "pin_hash": {
+          "name": "pin_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "active": {
+          "name": "active",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": true
+        },
+        "bootstrap_owner": {
+          "name": "bootstrap_owner",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
+        "failed_attempts": {
+          "name": "failed_attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "locked_until": {
+          "name": "locked_until",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "auth_version": {
+          "name": "auth_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "users_bootstrap_owner_unique": {
+          "name": "users_bootstrap_owner_unique",
+          "columns": [
+            "bootstrap_owner"
+          ],
+          "isUnique": true,
+          "where": "\"bootstrap_owner\" = 1"
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "users_role_is_known": {
+          "name": "users_role_is_known",
+          "value": "\"role\" in ('cashier', 'owner')"
+        },
+        "users_flags_are_boolean": {
+          "name": "users_flags_are_boolean",
+          "value": "\"active\" in (0, 1) and \"bootstrap_owner\" in (0, 1)"
+        },
+        "users_bootstrap_is_owner": {
+          "name": "users_bootstrap_is_owner",
+          "value": "\"bootstrap_owner\" = 0 or \"role\" = 'owner'"
+        },
+        "users_attempts_are_valid": {
+          "name": "users_attempts_are_valid",
+          "value": "typeof(\"failed_attempts\") = 'integer' and \"failed_attempts\" between 0 and 5"
+        },
+        "users_lock_is_valid": {
+          "name": "users_lock_is_valid",
+          "value": "\"locked_until\" is null or (typeof(\"locked_until\") = 'integer' and \"locked_until\" between 0 and 9007199254740991)"
+        },
+        "users_version_is_valid": {
+          "name": "users_version_is_valid",
+          "value": "typeof(\"auth_version\") = 'integer' and \"auth_version\" between 0 and 9007199254740991"
+        },
+        "users_timestamps_are_integers": {
+          "name": "users_timestamps_are_integers",
+          "value": "typeof(\"created_at\") = 'integer' and typeof(\"updated_at\") = 'integer'"
+        }
+      }
+    }
+  },
+  "views": {},
+  "enums": {},
+  "_meta": {
+    "schemas": {},
+    "tables": {},
+    "columns": {}
+  },
+  "internal": {
+    "indexes": {}
+  }
+}

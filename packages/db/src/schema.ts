@@ -1,8 +1,9 @@
-import { QUANTITY_UNITS, SUPPORTED_CURRENCIES } from "@mostrador-libre/core";
+import { QUANTITY_UNITS, SUPPORTED_CURRENCIES, USER_ROLES } from "@mostrador-libre/core";
 import { sql } from "drizzle-orm";
 import {
   type AnySQLiteColumn,
   check,
+  index,
   integer,
   sqliteTable,
   text,
@@ -49,6 +50,53 @@ const saleUnitList = sqlList(QUANTITY_UNITS);
  */
 const currencyList = sqlList(SUPPORTED_CURRENCIES);
 
+export const users = sqliteTable(
+  "users",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    role: text("role", { enum: USER_ROLES }).notNull(),
+    pinHash: text("pin_hash").notNull(),
+    active: integer("active", { mode: "boolean" }).notNull().default(true),
+    bootstrapOwner: integer("bootstrap_owner", { mode: "boolean" }).notNull().default(false),
+    failedAttempts: integer("failed_attempts").notNull().default(0),
+    lockedUntil: integer("locked_until"),
+    authVersion: integer("auth_version").notNull().default(0),
+    ...timestamps,
+  },
+  (table) => [
+    // Dos ventanas que intentan crear el primer dueño no pueden crear dos altas.
+    uniqueIndex("users_bootstrap_owner_unique")
+      .on(table.bootstrapOwner)
+      .where(sql`${col(table.bootstrapOwner)} = 1`),
+    check("users_role_is_known", sql`${col(table.role)} in ('cashier', 'owner')`),
+    check(
+      "users_flags_are_boolean",
+      sql`${col(table.active)} in (0, 1) and ${col(table.bootstrapOwner)} in (0, 1)`,
+    ),
+    check(
+      "users_bootstrap_is_owner",
+      sql`${col(table.bootstrapOwner)} = 0 or ${col(table.role)} = 'owner'`,
+    ),
+    check(
+      "users_attempts_are_valid",
+      sql`typeof(${col(table.failedAttempts)}) = 'integer' and ${col(table.failedAttempts)} between 0 and 5`,
+    ),
+    check(
+      "users_lock_is_valid",
+      sql`${col(table.lockedUntil)} is null or (typeof(${col(table.lockedUntil)}) = 'integer' and ${col(table.lockedUntil)} between 0 and ${maxSafeInteger})`,
+    ),
+    check(
+      "users_version_is_valid",
+      sql`typeof(${col(table.authVersion)}) = 'integer' and ${col(table.authVersion)} between 0 and ${maxSafeInteger}`,
+    ),
+    check(
+      "users_timestamps_are_integers",
+      sql`typeof(${col(table.createdAt)}) = 'integer' and typeof(${col(table.updatedAt)}) = 'integer'`,
+    ),
+  ],
+);
+
 export const settings = sqliteTable(
   "settings",
   {
@@ -73,8 +121,8 @@ export const exchangeRates = sqliteTable(
     to: text("to").notNull(),
     /** Tasa como texto decimal canónico con punto (p. ej. "36.5"). Nunca float. */
     rate: text("rate").notNull(),
-    /** Desde cuándo vale la tasa, en milisegundos desde 1970 (UTC). */
-    effectiveAt: integer("effective_at", { mode: "timestamp_ms" }).notNull(),
+    /** Día calendario local desde el que vale la tasa: "YYYY-MM-DD" en texto. */
+    effectiveAt: text("effective_at").notNull(),
     /** Quién la cargó. Sin usuarios todavía (issue #38) queda null. */
     createdBy: text("created_by"),
     ...timestamps,
@@ -86,7 +134,7 @@ export const exchangeRates = sqliteTable(
     /*
      * La tasa es texto, nunca un número con decimales: SQLite no tiene tipo
      * decimal y un REAL perdería precisión (regla 1, ADR 0003). Se exige un
-     * decimal canónico con punto (el mismo que valida `exchangeRateSchema`).
+     * decimal canónico con punto, sin un segundo punto y mayor que cero.
      */
     check(
       "exchange_rates_rate_is_text",
@@ -95,12 +143,19 @@ export const exchangeRates = sqliteTable(
         and ${col(table.rate)} not glob '*[^0-9.]*'
         and ${col(table.rate)} not glob '*..*'
         and ${col(table.rate)} not glob '.*'
-        and ${col(table.rate)} not glob '*.'`,
+        and ${col(table.rate)} not glob '*.'
+        and instr(substr(${col(table.rate)}, instr(${col(table.rate)}, '.') + 1), '.') = 0
+        and ${col(table.rate)} glob '*[1-9]*'`,
     ),
     check(
-      "exchange_rates_dates_are_integers",
-      sql`typeof(${col(table.createdAt)}) = 'integer' and typeof(${col(table.updatedAt)}) = 'integer' and typeof(${col(table.effectiveAt)}) = 'integer'`,
+      "exchange_rates_effective_at_is_date",
+      sql`${col(table.effectiveAt)} glob '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'`,
     ),
+    check(
+      "exchange_rates_timestamps_are_integers",
+      sql`typeof(${col(table.createdAt)}) = 'integer' and typeof(${col(table.updatedAt)}) = 'integer' and typeof(${col(table.effectiveAt)}) = 'text'`,
+    ),
+    index("exchange_rates_from_to_effective_idx").on(table.from, table.to, table.effectiveAt),
   ],
 );
 

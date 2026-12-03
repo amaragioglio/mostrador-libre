@@ -1,6 +1,6 @@
 import { type ExchangeRate, exchangeRate } from "@mostrador-libre/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { getExchangeRateForDate, saveExchangeRate } from "./exchange-rates";
+import { getExchangeRateForDate, saveExchangeRate, toLocalIsoDate } from "./exchange-rates";
 import { createTestDatabase, type TestDatabase } from "./sqlite.test-helper";
 
 let t: TestDatabase;
@@ -47,7 +47,7 @@ describe("saveExchangeRate", () => {
     expect(Number.parseInt(id.replace(/-/g, "").slice(0, 12), 16)).toBe(created.getTime());
   });
 
-  it("guarda la tasa como texto decimal y la vigencia como entero", async () => {
+  it("guarda la tasa como texto decimal y la vigencia como fecha texto", async () => {
     await saveExchangeRate(
       t.db,
       { from: "USD", to: "VES", rate: "36.5", effectiveAt: "2026-12-01" },
@@ -63,8 +63,8 @@ describe("saveExchangeRate", () => {
     ).toEqual({
       rate_type: "text",
       rate: "36.5",
-      date_type: "integer",
-      effective_at: Date.parse("2026-12-01T00:00:00.000Z"),
+      date_type: "text",
+      effective_at: "2026-12-01",
       created_by: null,
     });
   });
@@ -101,9 +101,7 @@ describe("saveExchangeRate", () => {
 
 describe("getExchangeRateForDate", () => {
   it("devuelve undefined si no hay ninguna tasa vigente", async () => {
-    expect(
-      await getExchangeRateForDate(t.db, "USD", "VES", new Date("2026-12-02")),
-    ).toBeUndefined();
+    expect(await getExchangeRateForDate(t.db, "USD", "VES", new Date(2026, 11, 2))).toBeUndefined();
   });
 
   it("devuelve la tasa más reciente con vigencia menor o igual a la fecha", async () => {
@@ -120,8 +118,8 @@ describe("getExchangeRateForDate", () => {
       created,
     );
 
-    const before = await getExchangeRateForDate(t.db, "USD", "VES", new Date("2026-12-02"));
-    const after = await getExchangeRateForDate(t.db, "USD", "VES", new Date("2026-12-05"));
+    const before = await getExchangeRateForDate(t.db, "USD", "VES", new Date(2026, 11, 2));
+    const after = await getExchangeRateForDate(t.db, "USD", "VES", new Date(2026, 11, 5));
     expect(before?.exchangeRate.rate).toBe("36.5");
     expect(after?.exchangeRate.rate).toBe("37");
   });
@@ -133,9 +131,7 @@ describe("getExchangeRateForDate", () => {
       {},
       created,
     );
-    expect(
-      await getExchangeRateForDate(t.db, "USD", "VES", new Date("2026-12-02")),
-    ).toBeUndefined();
+    expect(await getExchangeRateForDate(t.db, "USD", "VES", new Date(2026, 11, 2))).toBeUndefined();
   });
 
   it("distingue el par de monedas", async () => {
@@ -145,12 +141,19 @@ describe("getExchangeRateForDate", () => {
       {},
       created,
     );
-    expect(
-      await getExchangeRateForDate(t.db, "USD", "ARS", new Date("2026-12-02")),
-    ).toBeUndefined();
+    expect(await getExchangeRateForDate(t.db, "USD", "ARS", new Date(2026, 11, 2))).toBeUndefined();
   });
 
   it("valida las monedas con core", async () => {
     await expect(getExchangeRateForDate(t.db, "USD", "XXX", new Date())).rejects.toThrow();
+  });
+});
+
+describe("toLocalIsoDate", () => {
+  it("devuelve el día calendario local, no el de UTC", () => {
+    // 2026-12-02 a las 20:30 y 23:59 hora local siguen siendo el día 2.
+    expect(toLocalIsoDate(new Date(2026, 11, 2, 20, 30))).toBe("2026-12-02");
+    expect(toLocalIsoDate(new Date(2026, 11, 2, 23, 59))).toBe("2026-12-02");
+    expect(toLocalIsoDate(new Date(2026, 11, 3, 0, 0))).toBe("2026-12-03");
   });
 });

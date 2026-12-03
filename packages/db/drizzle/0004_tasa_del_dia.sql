@@ -3,7 +3,7 @@ CREATE TABLE `exchange_rates` (
 	`from` text NOT NULL,
 	`to` text NOT NULL,
 	`rate` text NOT NULL,
-	`effective_at` integer NOT NULL,
+	`effective_at` text NOT NULL,
 	`created_by` text,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
@@ -15,6 +15,11 @@ CREATE TABLE `exchange_rates` (
         and "rate" not glob '*[^0-9.]*'
         and "rate" not glob '*..*'
         and "rate" not glob '.*'
-        and "rate" not glob '*.'),
-	CONSTRAINT "exchange_rates_dates_are_integers" CHECK(typeof("created_at") = 'integer' and typeof("updated_at") = 'integer' and typeof("effective_at") = 'integer')
+        and "rate" not glob '*.'
+        and instr(substr("rate", instr("rate", '.') + 1), '.') = 0
+        and "rate" glob '*[1-9]*'),
+	CONSTRAINT "exchange_rates_effective_at_is_date" CHECK("effective_at" glob '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+	CONSTRAINT "exchange_rates_timestamps_are_integers" CHECK(typeof("created_at") = 'integer' and typeof("updated_at") = 'integer' and typeof("effective_at") = 'text')
 );
+--> statement-breakpoint
+CREATE INDEX `exchange_rates_from_to_effective_idx` ON `exchange_rates` (`from`,`to`,`effective_at`);
