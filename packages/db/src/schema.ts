@@ -1,4 +1,4 @@
-import { QUANTITY_UNITS, SUPPORTED_CURRENCIES } from "@mostrador-libre/core";
+import { QUANTITY_UNITS, SUPPORTED_CURRENCIES, USER_ROLES } from "@mostrador-libre/core";
 import { sql } from "drizzle-orm";
 import {
   type AnySQLiteColumn,
@@ -48,6 +48,53 @@ const saleUnitList = sqlList(QUANTITY_UNITS);
  * que actualice este CHECK: drizzle-kit la genera.
  */
 const currencyList = sqlList(SUPPORTED_CURRENCIES);
+
+export const users = sqliteTable(
+  "users",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    role: text("role", { enum: USER_ROLES }).notNull(),
+    pinHash: text("pin_hash").notNull(),
+    active: integer("active", { mode: "boolean" }).notNull().default(true),
+    bootstrapOwner: integer("bootstrap_owner", { mode: "boolean" }).notNull().default(false),
+    failedAttempts: integer("failed_attempts").notNull().default(0),
+    lockedUntil: integer("locked_until"),
+    authVersion: integer("auth_version").notNull().default(0),
+    ...timestamps,
+  },
+  (table) => [
+    // Dos ventanas que intentan crear el primer dueño no pueden crear dos altas.
+    uniqueIndex("users_bootstrap_owner_unique")
+      .on(table.bootstrapOwner)
+      .where(sql`${col(table.bootstrapOwner)} = 1`),
+    check("users_role_is_known", sql`${col(table.role)} in ('cashier', 'owner')`),
+    check(
+      "users_flags_are_boolean",
+      sql`${col(table.active)} in (0, 1) and ${col(table.bootstrapOwner)} in (0, 1)`,
+    ),
+    check(
+      "users_bootstrap_is_owner",
+      sql`${col(table.bootstrapOwner)} = 0 or ${col(table.role)} = 'owner'`,
+    ),
+    check(
+      "users_attempts_are_valid",
+      sql`typeof(${col(table.failedAttempts)}) = 'integer' and ${col(table.failedAttempts)} between 0 and 5`,
+    ),
+    check(
+      "users_lock_is_valid",
+      sql`${col(table.lockedUntil)} is null or (typeof(${col(table.lockedUntil)}) = 'integer' and ${col(table.lockedUntil)} between 0 and ${maxSafeInteger})`,
+    ),
+    check(
+      "users_version_is_valid",
+      sql`typeof(${col(table.authVersion)}) = 'integer' and ${col(table.authVersion)} between 0 and ${maxSafeInteger}`,
+    ),
+    check(
+      "users_timestamps_are_integers",
+      sql`typeof(${col(table.createdAt)}) = 'integer' and typeof(${col(table.updatedAt)}) = 'integer'`,
+    ),
+  ],
+);
 
 export const settings = sqliteTable(
   "settings",
