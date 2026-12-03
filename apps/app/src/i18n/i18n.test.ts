@@ -39,6 +39,7 @@ describe("base de traducciones", () => {
       checkout: es.checkout,
       exchangeRate: es.exchangeRate,
       catalogImport: es.catalogImport,
+      priceChanges: es.priceChanges,
       users: es.users,
       ticket: es.ticket,
     };

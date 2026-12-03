@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { messages } from "@/i18n";
 import { useStoreConfiguration } from "../store/StoreConfiguration";
 import { CatalogImport } from "./CatalogImport";
+import { PriceChanges } from "./PriceChanges";
 import { ProductEditor } from "./ProductEditor";
 import { filterProducts } from "./product-form";
 
@@ -32,6 +33,7 @@ export function Catalog({
   const [editor, setEditor] = useState<{ product?: Product } | null>(null);
   const [feedback, setFeedback] = useState<string>();
   const [importer, setImporter] = useState(false);
+  const [priceChanger, setPriceChanger] = useState(false);
 
   const load = useCallback(() => {
     const request = ++latest.current;
@@ -76,7 +78,7 @@ export function Catalog({
           {canManage && (
             <>
               <Button
-                disabled={!products || editor !== null || importer}
+                disabled={!products || editor !== null || importer || priceChanger}
                 onClick={() => {
                   setFeedback(undefined);
                   setEditor({});
@@ -86,13 +88,23 @@ export function Catalog({
               </Button>
               <Button
                 variant="outline"
-                disabled={!products || editor !== null || importer}
+                disabled={!products || editor !== null || importer || priceChanger}
                 onClick={() => {
                   setFeedback(undefined);
                   setImporter(true);
                 }}
               >
                 {messages.catalogImport.open}
+              </Button>
+              <Button
+                variant="outline"
+                disabled={!products || editor !== null || importer || priceChanger}
+                onClick={() => {
+                  setFeedback(undefined);
+                  setPriceChanger(true);
+                }}
+              >
+                {messages.priceChanges.open}
               </Button>
             </>
           )}
@@ -123,7 +135,7 @@ export function Catalog({
                   price={`${formatMoney(product.price, catalogLocale)} · ${product.price.currency}`}
                   unit={t.units[product.saleUnit]}
                   readOnly={!canManage}
-                  disabled={editor !== null || importer}
+                  disabled={editor !== null || importer || priceChanger}
                   onClick={() => {
                     setFeedback(undefined);
                     setEditor({ product });
@@ -160,6 +172,20 @@ export function Catalog({
             onCancel={() => setImporter(false)}
             onDone={(message) => {
               setImporter(false);
+              setQuery("");
+              setFeedback(message);
+              load();
+            }}
+          />
+        )}
+        {priceChanger && canManage && (
+          <PriceChanges
+            database={database}
+            products={products ?? []}
+            selection={visible}
+            onCancel={() => setPriceChanger(false)}
+            onDone={(message) => {
+              setPriceChanger(false);
               setQuery("");
               setFeedback(message);
               load();

@@ -18,6 +18,7 @@ export {
   toLocalIsoDate,
 } from "./exchange-rates";
 export { uuidv7 } from "./id";
+export { applyPriceChanges } from "./price-changes";
 export {
   createProduct,
   DuplicateBarcodeError,
