@@ -10,5 +10,6 @@ Cada decisión importante queda escrita aquí con su contexto y su porqué, para
 | [0004](0004-nucleo-reutilizable.md) | Núcleo reutilizable y módulos por rubro | Aceptada |
 | [0005](0005-equipo-de-agentes.md) | Equipo de agentes y flujo de trabajo | Aceptada |
 | [0006](0006-licencia-agpl.md) | Licencia AGPL-3.0 | Aceptada |
+| [0007](0007-venta-entera-y-sql-de-la-interfaz.md) | Cómo se guarda una venta entera y qué SQL puede ejecutar la interfaz | Aceptada |
 
 Para una decisión nueva: copia el formato (Contexto, Decisión, Consecuencias, Alternativas descartadas) con el siguiente número.
