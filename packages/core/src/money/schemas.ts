@@ -42,6 +42,9 @@ export const exchangeRateSchema = z
     }
   });
 
+/** Quién cargó la tasa del día: en fase-1 un nombre libre (todavía no hay usuarios). */
+export const exchangeRateCreatedBySchema = z.string().trim().min(1, "Indica quién cargó la tasa");
+
 /**
  * Convierte un número que llega de Excel a texto canónico sin aceptar
  * decimales de más: 12.5 → "12.50"; 12.345 con 2 decimales → error.

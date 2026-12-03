@@ -65,6 +65,56 @@ export const settings = sqliteTable(
   ],
 );
 
+/**
+ * Tasa del día cargada a mano (issue #34). La tasa es texto decimal (nunca
+ * `REAL`) y la vigencia es una fecha ISO "YYYY-MM-DD" en texto: core la valida
+ * con `exchangeRateSchema` y así se compara lexicográficamente por día. Queda
+ * guardada la moneda origen, la destino, la tasa, desde cuándo vale y quién la
+ * cargó (fase-1: un nombre libre, todavía no hay usuarios).
+ */
+export const exchangeRates = sqliteTable(
+  "exchange_rates",
+  {
+    id: text("id").primaryKey(),
+    fromCurrency: text("from_currency").notNull(),
+    toCurrency: text("to_currency").notNull(),
+    rate: text("rate").notNull(),
+    effectiveAt: text("effective_at").notNull(),
+    createdBy: text("created_by").notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    check(
+      "exchange_rates_from_currency_is_supported",
+      sql`${col(table.fromCurrency)} in (${currencyList})`,
+    ),
+    check(
+      "exchange_rates_to_currency_is_supported",
+      sql`${col(table.toCurrency)} in (${currencyList})`,
+    ),
+    check(
+      "exchange_rates_currencies_differ",
+      sql`${col(table.fromCurrency)} <> ${col(table.toCurrency)}`,
+    ),
+    check(
+      "exchange_rates_rate_is_decimal_text",
+      sql`typeof(${col(table.rate)}) = 'text' and ${col(table.rate)} <> ''`,
+    ),
+    check(
+      "exchange_rates_effective_at_is_text",
+      sql`typeof(${col(table.effectiveAt)}) = 'text' and ${col(table.effectiveAt)} <> ''`,
+    ),
+    check(
+      "exchange_rates_created_by_is_text",
+      sql`typeof(${col(table.createdBy)}) = 'text' and ${col(table.createdBy)} <> ''`,
+    ),
+    check(
+      "exchange_rates_timestamps_are_integers",
+      sql`typeof(${col(table.createdAt)}) = 'integer' and typeof(${col(table.updatedAt)}) = 'integer'`,
+    ),
+  ],
+);
+
 export const products = sqliteTable(
   "products",
   {

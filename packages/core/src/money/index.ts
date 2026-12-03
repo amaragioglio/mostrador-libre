@@ -52,6 +52,7 @@ export {
 } from "./quantity";
 export {
   currencyCodeSchema,
+  exchangeRateCreatedBySchema,
   exchangeRateSchema,
   moneyInputSchema,
   moneySchema,

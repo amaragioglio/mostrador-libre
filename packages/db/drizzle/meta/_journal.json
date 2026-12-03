@@ -22,6 +22,13 @@
       "when": 1796244776836,
       "tag": "0002_precio_entero_seguro",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796269503213,
+      "tag": "0003_tasa_del_dia",
+      "breakpoints": true
     }
   ]
 }

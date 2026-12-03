@@ -38,7 +38,7 @@ describe("migraciones", () => {
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
       .all()
       .map((row) => row.name);
-    expect(tables).toEqual(["products", "settings"]);
+    expect(tables).toEqual(["exchange_rates", "products", "settings"]);
   });
 
   it("products tiene las columnas del issue", () => {
@@ -55,11 +55,24 @@ describe("migraciones", () => {
     ]);
   });
 
+  it("exchange_rates tiene las columnas de la tasa del día", () => {
+    expect(columns(t.sqlite, "exchange_rates")).toEqual([
+      expect.objectContaining({ name: "id", type: "TEXT" }),
+      expect.objectContaining({ name: "from_currency", type: "TEXT" }),
+      expect.objectContaining({ name: "to_currency", type: "TEXT" }),
+      expect.objectContaining({ name: "rate", type: "TEXT" }),
+      expect.objectContaining({ name: "effective_at", type: "TEXT" }),
+      expect.objectContaining({ name: "created_by", type: "TEXT" }),
+      expect.objectContaining({ name: "created_at", type: "INTEGER" }),
+      expect.objectContaining({ name: "updated_at", type: "INTEGER" }),
+    ]);
+  });
+
   it("ninguna migración usa REAL, FLOAT, DOUBLE ni NUMERIC", () => {
     for (const migration of migrations()) {
       expect(migration.sql).not.toMatch(/\b(real|float|double|numeric|decimal)\b/i);
     }
-    for (const table of ["products", "settings"]) {
+    for (const table of ["products", "settings", "exchange_rates"]) {
       for (const column of columns(t.sqlite, table)) {
         expect(["TEXT", "INTEGER"]).toContain(column.type);
       }
@@ -132,6 +145,46 @@ describe("migraciones", () => {
         );
       insert("s1");
       expect(() => insert("s2")).toThrow(/UNIQUE/);
+    });
+  });
+
+  describe("la base rechaza tasas inválidas aunque se salten la validación (migración 0003)", () => {
+    const insertRate = (overrides: Record<string, string> = {}) => {
+      const values = {
+        id: "'r1'",
+        from_currency: "'USD'",
+        to_currency: "'VES'",
+        rate: "'36.5'",
+        effective_at: "'2026-12-02'",
+        created_by: "'andres'",
+        created_at: String(NOW),
+        updated_at: String(NOW),
+        ...overrides,
+      };
+      t.sqlite.exec(
+        `INSERT INTO exchange_rates (${Object.keys(values).join(", ")}) VALUES (${Object.values(values).join(", ")})`,
+      );
+    };
+
+    it("moneda de origen o destino que core no soporta", () => {
+      expect(() => insertRate({ from_currency: "'XYZ'" })).toThrow(/CHECK/);
+      expect(() => insertRate({ to_currency: "'usd'" })).toThrow(/CHECK/);
+    });
+
+    it("dos monedas iguales", () => {
+      expect(() => insertRate({ to_currency: "'USD'" })).toThrow(/CHECK/);
+    });
+
+    it("una tasa vacía", () => {
+      expect(() => insertRate({ rate: "''" })).toThrow(/CHECK/);
+    });
+
+    it("quién la cargó vacío", () => {
+      expect(() => insertRate({ created_by: "''" })).toThrow(/CHECK/);
+    });
+
+    it("fechas que no son enteros", () => {
+      expect(() => insertRate({ created_at: "'2026-12-02'" })).toThrow(/CHECK/);
     });
   });
 

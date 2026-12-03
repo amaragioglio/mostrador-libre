@@ -79,6 +79,24 @@ export const es = {
     openErrorHelp:
       "Cierra la app y vuelve a abrirla. Si el problema sigue, comparte este detalle con quien te da soporte:",
   },
+  exchangeRate: {
+    title: "Tasa del día",
+    description:
+      "Carga la tasa que usará el comercio para convertir. Queda guardada en este equipo, sin internet.",
+    fromLabel: "Moneda origen",
+    toLabel: "Moneda destino",
+    rateLabel: "Tasa",
+    ratePlaceholder: "36.5",
+    rateHint: "Decimal con punto, hasta 8 decimales. 1 USD = 36,5 VES se escribe 36.5.",
+    dateLabel: "Vigencia",
+    dateHint: "Fecha desde la que vale esta tasa.",
+    save: "Guardar tasa",
+    missingTitle: "Falta la tasa de hoy",
+    missingBody: "Carga la tasa de hoy para que las ventas conviertan con el valor correcto.",
+    loadedTitle: "Tasa vigente",
+    savedTitle: "Tasa guardada",
+    errorTitle: "No se pudo guardar",
+  },
 } as const;
 
 // `es` queda `as const` para que la base sea exacta, pero `Messages` ensancha
