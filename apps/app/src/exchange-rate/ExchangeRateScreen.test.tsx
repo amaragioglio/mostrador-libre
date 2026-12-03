@@ -6,10 +6,10 @@ import { ExchangeRateScreen } from "./ExchangeRateScreen";
 
 // La pantalla solo toca la base en efectos y al guardar (que no corren en el
 // render estático); con un stub alcanza para verificar la estructura.
-const db = {} as Database;
+const database = {} as Database;
 
 describe("pantalla de la tasa del día", () => {
-  const html = renderToStaticMarkup(<ExchangeRateScreen db={db} />);
+  const html = renderToStaticMarkup(<ExchangeRateScreen database={database} />);
 
   it("muestra el formulario para cargar la tasa", () => {
     expect(html).toContain(messages.exchangeRate.title);

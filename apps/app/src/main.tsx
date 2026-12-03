@@ -3,7 +3,6 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { DatabaseError } from "./db/DatabaseError";
 import { openDatabase } from "./db/database";
-import { ExchangeRateScreen } from "./exchange-rate/ExchangeRateScreen";
 import "./index.css";
 
 const container = document.getElementById("root");
@@ -14,11 +13,10 @@ const root = createRoot(container);
 
 // La base (con sus migraciones) tiene que estar lista antes de mostrar la app.
 openDatabase().then(
-  (db) => {
+  (database) => {
     root.render(
       <StrictMode>
-        <ExchangeRateScreen db={db} />
-        <App />
+        <App database={database} />
       </StrictMode>,
     );
   },

@@ -1,0 +1,116 @@
+import { formatMoney, type Product } from "@mostrador-libre/core";
+import { type Database, listActiveProducts } from "@mostrador-libre/db";
+import { Alert, Button, Field, ProductCard } from "@mostrador-libre/ui";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { messages } from "@/i18n";
+import { ProductEditor } from "./ProductEditor";
+import { catalogLocale, filterProducts } from "./product-form";
+
+export function Catalog({ database }: { database: Database }) {
+  const t = messages.catalog;
+  const [products, setProducts] = useState<Product[]>();
+  const [error, setError] = useState(false);
+  const latest = useRef(0);
+  const [query, setQuery] = useState("");
+  const [editor, setEditor] = useState<{ product?: Product } | null>(null);
+  const [feedback, setFeedback] = useState<string>();
+
+  const load = useCallback(() => {
+    const request = ++latest.current;
+    setError(false);
+    listActiveProducts(database).then(
+      (items) => {
+        if (request === latest.current) setProducts(items);
+      },
+      () => {
+        if (request === latest.current) setError(true);
+      },
+    );
+  }, [database]);
+
+  useEffect(() => {
+    load();
+    return () => {
+      latest.current++;
+    };
+  }, [load]);
+
+  const visible = filterProducts(products ?? [], query);
+  return (
+    <>
+      <div className="showcase-intro">
+        <h1>{t.title}</h1>
+        <p className="showcase-description">{t.description}</p>
+      </div>
+      {feedback && <Alert tone="success" title={feedback} className="mb-6" />}
+      <div className="showcase-grid">
+        <section className="showcase-panel" aria-labelledby="catalog-list-title">
+          <h2 id="catalog-list-title">{t.activeProducts}</h2>
+          <Field
+            label={t.search}
+            placeholder={t.searchPlaceholder}
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <Button
+            disabled={!products || editor !== null}
+            onClick={() => {
+              setFeedback(undefined);
+              setEditor({});
+            }}
+          >
+            {t.create}
+          </Button>
+          {error ? (
+            <>
+              <Alert tone="danger" title={t.errors.load} />
+              <Button variant="outline" onClick={load}>
+                {t.retry}
+              </Button>
+            </>
+          ) : !products ? (
+            <p role="status">{t.loading}</p>
+          ) : visible.length === 0 ? (
+            <p role="status">{products.length === 0 ? t.empty : t.noResults}</p>
+          ) : (
+            <div className="showcase-product-grid">
+              {visible.map((product) => (
+                <ProductCard
+                  key={product.id}
+                  name={product.name}
+                  code={product.barcode ?? ""}
+                  price={`${formatMoney(product.price, catalogLocale)} · ${product.price.currency}`}
+                  unit={t.units[product.saleUnit]}
+                  disabled={editor !== null}
+                  onClick={() => {
+                    setFeedback(undefined);
+                    setEditor({ product });
+                  }}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+        {editor && (
+          <ProductEditor
+            database={database}
+            product={editor.product}
+            onCancel={() => setEditor(null)}
+            onDone={(product, message) => {
+              setProducts((current) =>
+                [
+                  ...(current ?? []).filter((item) => item.id !== product.id),
+                  ...(product.active ? [product] : []),
+                ].sort((a, b) => a.name.localeCompare(b.name, catalogLocale)),
+              );
+              setEditor(null);
+              setQuery("");
+              setFeedback(message);
+            }}
+          />
+        )}
+      </div>
+    </>
+  );
+}
