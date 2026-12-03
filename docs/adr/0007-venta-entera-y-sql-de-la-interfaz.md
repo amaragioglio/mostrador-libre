@@ -41,7 +41,7 @@ Además, el plugin manda todos los números como decimales (`f64`). Un entero ma
 - Dos comandos propios:
   - `db_select(sql, params)`: corre en una conexión de solo lectura. Drizzle sigue armando las consultas igual que hoy.
   - `db_transaction(statements)`: recibe la lista completa de sentencias (`{ sql, params }`) que armó Drizzle con `db.batch([...])`, después de validar con Zod en `core`. Rust las corre **en una transacción, en la conexión de escritura**. Si una falla, se deshace todo y se devuelve el error. Una escritura suelta es una lista de un elemento.
-- **Solo Rust controla la transacción.** Rust la abre y la cierra; el SQL recibido corre con un *autorizador* de SQLite (`sqlite3_set_authorizer`) que niega `BEGIN`, `COMMIT`/`END`, `ROLLBACK`, `SAVEPOINT`/`RELEASE`, `ATTACH` y `DETACH`. SQLite llama al autorizador al preparar **cada** sentencia, también cada una de un texto con varias (sqlx 0.8 las acepta), así que un `COMMIT` escondido no puede guardar media venta. En la conexión de lectura el mismo autorizador queda siempre prendido: así tampoco puede `ATTACH` ni `VACUUM INTO` (que copia la base a otro archivo y por dentro hace un `ATTACH`). Esto va **con los comandos iniciales**, no después (revisión de Codex en #44).
+- **Solo Rust controla la transacción.** Rust la abre y la cierra; el SQL recibido corre con un *autorizador* de SQLite (`sqlite3_set_authorizer`) que niega `BEGIN`, `COMMIT`/`END`, `ROLLBACK`, `SAVEPOINT`/`RELEASE`, `ATTACH` y `DETACH`. SQLite llama al autorizador al preparar **cada** sentencia, también cada una de un texto con varias (sqlx 0.8 las acepta), así que un `COMMIT` escondido no puede guardar media venta. En la conexión de lectura el mismo autorizador queda siempre prendido: así tampoco puede `ATTACH` ni `VACUUM INTO` (que copia la base a otro archivo y por dentro hace un `ATTACH`). Esto va **con los comandos iniciales**, no después (revisión de Codex en #44). El autorizador queda instalado siempre y se prende con una bandera que se cambia sin `await`. Si la llamada se cancela a mitad de camino (por ejemplo, la ventana se cierra), la bandera se apaga al soltarse y el `ROLLBACK` automático de sqlx corre: la conexión de escritura no queda con una transacción abierta.
 - Los valores que acepta Rust son enteros, texto y nulo. Un número con decimales se rechaza antes de llegar a SQLite (reglas 1 y 2).
 - Se quita `tauri-plugin-sql` (Rust y JS) y sus permisos.
 
@@ -89,6 +89,7 @@ Contras:
 3. **Conexión de solo lectura:** lee bien y rechaza `INSERT`, `UPDATE`, `DELETE` y `DROP`.
 4. **El SQL recibido no puede cerrar la transacción:** `COMMIT`, `END` o `ROLLBACK` en el medio, `SAVEPOINT`/`RELEASE`, un `COMMIT` dentro de un texto con varias sentencias y `ATTACH` se rechazan y no queda nada guardado. Después, una venta normal se guarda entera.
 5. **El canal de lectura no copia ni adjunta otros archivos:** `VACUUM INTO`, `ATTACH` y `BEGIN` se rechazan y no se crea ninguna copia.
+6. **Una transacción cancelada se deshace y libera el escritor:** se cancela el futuro después de escribir el encabezado; la bandera queda apagada y el mismo escritor guarda después una venta normal con el mismo id.
 
 ## Consecuencias
 

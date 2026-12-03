@@ -22,7 +22,7 @@
 
 use std::ffi::{c_char, c_int, c_void};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use libsqlite3_sys as ffi;
 use sqlx::sqlite::{
@@ -44,15 +44,27 @@ struct Statement {
 }
 
 /// Autorizador: SQLite lo llama al preparar cada sentencia (también cada una de
-/// un texto con varias). Niega el control de transacciones y salir del archivo.
+/// un texto con varias). Mientras la bandera de la conexión está prendida,
+/// niega el control de transacciones y salir del archivo.
+///
+/// El autorizador queda instalado para siempre y lo que cambia es la bandera,
+/// que se puede cambiar sin `await`. Así, si el futuro de `run_transaction`
+/// se cancela a mitad de camino, el `Drop` de [`Restricted`] la apaga en el acto
+/// y el `ROLLBACK` que encola el `Drop` de la transacción de sqlx no se rechaza
+/// (revisión de Codex en #44).
 unsafe extern "C" fn deny_control_and_files(
-    _user_data: *mut c_void,
+    user_data: *mut c_void,
     action: c_int,
     _arg1: *const c_char,
     _arg2: *const c_char,
     _database: *const c_char,
     _trigger: *const c_char,
 ) -> c_int {
+    // SAFETY: `user_data` apunta a un `AtomicBool` que vive tanto como la conexión.
+    let restricted = unsafe { &*(user_data as *const AtomicBool) };
+    if !restricted.load(Ordering::SeqCst) {
+        return ffi::SQLITE_OK;
+    }
     match action {
         ffi::SQLITE_TRANSACTION
         | ffi::SQLITE_SAVEPOINT
@@ -62,34 +74,79 @@ unsafe extern "C" fn deny_control_and_files(
     }
 }
 
-/// Prende o apaga el autorizador. Cambiarlo invalida las sentencias ya
-/// preparadas, así que las que estén en la caché de sqlx se vuelven a revisar.
-async fn guard(conn: &mut SqliteConnection, on: bool) -> Result<(), sqlx::Error> {
+/// Instala el autorizador en una conexión, con su bandera. La bandera tiene que
+/// vivir al menos tanto como la conexión.
+async fn install_authorizer(
+    conn: &mut SqliteConnection,
+    restricted: &'static AtomicBool,
+) -> Result<(), sqlx::Error> {
     let mut handle = conn.lock_handle().await?;
     let raw = handle.as_raw_handle().as_ptr();
-    let callback = if on {
-        Some(deny_control_and_files as _)
-    } else {
-        None
-    };
-    // SAFETY: `raw` es la conexión viva que tenemos bloqueada; el callback no usa datos propios.
+    // SAFETY: `raw` es la conexión viva que tenemos bloqueada y `restricted` es `'static`.
     unsafe {
-        ffi::sqlite3_set_authorizer(raw, callback, std::ptr::null_mut());
+        ffi::sqlite3_set_authorizer(
+            raw,
+            Some(deny_control_and_files),
+            restricted as *const AtomicBool as *mut c_void,
+        );
     }
     Ok(())
 }
 
+/// La conexión de lectura: el autorizador siempre prendido.
+static READ_ONLY_RESTRICTED: AtomicBool = AtomicBool::new(true);
+
+/// La única conexión de escritura y la bandera de su autorizador.
+struct Writer {
+    pool: SqlitePool,
+    restricted: &'static AtomicBool,
+}
+
+impl Writer {
+    async fn open(options: SqliteConnectOptions) -> Self {
+        // En la app hay un solo escritor; en las pruebas, uno por base temporal.
+        let restricted: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .after_connect(move |conn, _| {
+                Box::pin(async move { install_authorizer(conn, restricted).await })
+            })
+            .connect_with(options)
+            .await
+            .expect("no se pudo abrir el escritor");
+        Self { pool, restricted }
+    }
+}
+
+/// Prende la bandera y la apaga al soltarse, también si se cancela el futuro.
+struct Restricted(&'static AtomicBool);
+
+impl Restricted {
+    fn on(flag: &'static AtomicBool) -> Self {
+        flag.store(true, Ordering::SeqCst);
+        Self(flag)
+    }
+}
+
+impl Drop for Restricted {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
 /// El corazón de la opción elegida: todas las sentencias en una transacción,
 /// en una sola conexión. Si una falla, se deshace todo y se devuelve el error.
-/// Rust abre y cierra la transacción; el SQL recibido corre con el autorizador
-/// prendido, así que no puede cerrarla antes de tiempo.
-async fn run_transaction(pool: &SqlitePool, statements: &[Statement]) -> Result<(), sqlx::Error> {
+/// Rust abre y cierra la transacción; el SQL recibido corre con la bandera
+/// prendida, así que no puede cerrarla antes de tiempo.
+async fn run_transaction(writer: &Writer, statements: &[Statement]) -> Result<(), sqlx::Error> {
     // `begin` toma UNA conexión del pool y la retiene hasta commit o rollback:
     // todas las sentencias de abajo van por esa misma conexión.
-    let mut tx = pool.begin().await?;
-    guard(&mut tx, true).await?;
+    let mut tx = writer.pool.begin().await?;
+    // Declarada después de `tx`: si el futuro se cancela, se suelta antes que
+    // `tx`, y el ROLLBACK automático de sqlx corre con la bandera apagada.
+    let restricted = Restricted::on(writer.restricted);
     let result = run_statements(&mut tx, statements).await;
-    guard(&mut tx, false).await?;
+    drop(restricted);
     match result {
         Ok(()) => tx.commit().await,
         Err(error) => {
@@ -226,10 +283,11 @@ async fn count(pool: &SqlitePool, table: &str) -> i64 {
 fn a_sale_that_fails_on_the_second_line_leaves_nothing_saved() {
     tauri::async_runtime::block_on(async {
         let db = TempDatabase::new();
-        let pool = db.pool(1).await;
+        let writer = Writer::open(db.options()).await;
+        let pool = writer.pool.clone();
         pool.execute(SCHEMA).await.unwrap();
 
-        let result = run_transaction(&pool, &sale_with_three_lines(true)).await;
+        let result = run_transaction(&writer, &sale_with_three_lines(true)).await;
 
         let error = result.expect_err("la 2.ª línea debía fallar");
         assert!(
@@ -248,7 +306,7 @@ fn a_sale_that_fails_on_the_second_line_leaves_nothing_saved() {
         );
 
         // La conexión quedó limpia: la misma venta, ya corregida, se guarda entera.
-        run_transaction(&pool, &sale_with_three_lines(false))
+        run_transaction(&writer, &sale_with_three_lines(false))
             .await
             .unwrap();
         assert_eq!(count(&pool, "sales").await, 1);
@@ -302,8 +360,8 @@ fn begin_and_rollback_sent_separately_over_a_pool_leave_partial_data() {
 fn a_read_only_connection_rejects_every_write() {
     tauri::async_runtime::block_on(async {
         let db = TempDatabase::new();
-        let writer = db.pool(1).await;
-        writer.execute(SCHEMA).await.unwrap();
+        let writer = Writer::open(db.options()).await;
+        writer.pool.execute(SCHEMA).await.unwrap();
         run_transaction(&writer, &sale_with_three_lines(false))
             .await
             .unwrap();
@@ -331,10 +389,10 @@ fn a_read_only_connection_rejects_every_write() {
             assert!(error.to_string().contains("readonly"), "{write}: {error}");
         }
 
-        assert_eq!(count(&writer, "sales").await, 1);
-        assert_eq!(count(&writer, "sale_lines").await, 3);
+        assert_eq!(count(&writer.pool, "sales").await, 1);
+        assert_eq!(count(&writer.pool, "sale_lines").await, 3);
         reader.close().await.unwrap();
-        writer.close().await;
+        writer.pool.close().await;
     });
 }
 
@@ -349,7 +407,8 @@ fn raw(sql: &'static str) -> Statement {
 fn the_received_sql_cannot_close_the_transaction_early() {
     tauri::async_runtime::block_on(async {
         let db = TempDatabase::new();
-        let pool = db.pool(1).await;
+        let writer = Writer::open(db.options()).await;
+        let pool = writer.pool.clone();
         pool.execute(SCHEMA).await.unwrap();
 
         let attempts: Vec<Vec<Statement>> = vec![
@@ -367,7 +426,7 @@ fn the_received_sql_cannot_close_the_transaction_early() {
             vec![raw("ATTACH 'otra.db' AS otra")],
         ];
         for statements in &attempts {
-            let error = run_transaction(&pool, statements)
+            let error = run_transaction(&writer, statements)
                 .await
                 .expect_err(&format!(
                     "se aceptó: {}",
@@ -382,7 +441,7 @@ fn the_received_sql_cannot_close_the_transaction_early() {
         }
 
         // Rust sí puede cerrar su transacción: una venta normal se guarda entera.
-        run_transaction(&pool, &sale_with_three_lines(false))
+        run_transaction(&writer, &sale_with_three_lines(false))
             .await
             .unwrap();
         assert_eq!(count(&pool, "sales").await, 1);
@@ -395,13 +454,15 @@ fn the_received_sql_cannot_close_the_transaction_early() {
 fn the_read_channel_cannot_copy_or_attach_other_files() {
     tauri::async_runtime::block_on(async {
         let db = TempDatabase::new();
-        let writer = db.pool(1).await;
-        writer.execute(SCHEMA).await.unwrap();
+        let writer = Writer::open(db.options()).await;
+        writer.pool.execute(SCHEMA).await.unwrap();
 
         let mut reader = SqliteConnection::connect_with(&db.options().read_only(true))
             .await
             .unwrap();
-        guard(&mut reader, true).await.unwrap();
+        install_authorizer(&mut reader, &READ_ONLY_RESTRICTED)
+            .await
+            .unwrap();
 
         let copy = db.dir.join("copia.db");
         let vacuum = format!("VACUUM INTO '{}'", copy.display());
@@ -421,6 +482,55 @@ fn the_read_channel_cannot_copy_or_attach_other_files() {
             .unwrap();
         assert_eq!(sales, 0);
         reader.close().await.unwrap();
-        writer.close().await;
+        writer.pool.close().await;
+    });
+}
+
+#[test]
+fn a_cancelled_transaction_rolls_back_and_frees_the_writer() {
+    tauri::async_runtime::block_on(async {
+        let db = TempDatabase::new();
+        let writer = Writer::open(db.options()).await;
+        writer.pool.execute(SCHEMA).await.unwrap();
+
+        // Encabezado y después una consulta lenta: el futuro se cancela en el
+        // medio, con el encabezado ya escrito dentro de la transacción.
+        let slow = raw(
+            "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c \
+             LIMIT 20000000) SELECT count(*) FROM c",
+        );
+        let statements = vec![sale_header(), slow];
+        let cancelled = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            run_transaction(&writer, &statements),
+        )
+        .await;
+        assert!(
+            cancelled.is_err(),
+            "la transacción debía cancelarse a mitad de camino"
+        );
+        assert!(
+            !writer.restricted.load(Ordering::SeqCst),
+            "la bandera quedó prendida"
+        );
+
+        // El ROLLBACK automático corrió: el mismo escritor guarda una venta normal
+        // con el mismo id, y queda solo esa.
+        run_transaction(&writer, &sale_with_three_lines(false))
+            .await
+            .expect("el escritor quedó trabado después de la cancelación");
+        assert_eq!(count(&writer.pool, "sales").await, 1);
+        assert_eq!(count(&writer.pool, "sale_lines").await, 3);
+
+        let mut reader = SqliteConnection::connect_with(&db.options().read_only(true))
+            .await
+            .unwrap();
+        let total: i64 = sqlx::query_scalar("SELECT total_minor FROM sales WHERE id = 'sale-1'")
+            .fetch_one(&mut reader)
+            .await
+            .unwrap();
+        assert_eq!(total, 4_150);
+        reader.close().await.unwrap();
+        writer.pool.close().await;
     });
 }

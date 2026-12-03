@@ -28,3 +28,5 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runti
 # El autorizador de SQLite (sqlite3_set_authorizer) que reserva a Rust el control
 # de la transacción. Es la misma versión que ya usa sqlx: no suma crates nuevos.
 libsqlite3-sys = "0.30"
+# Para cancelar una transacción a mitad de camino en la PoC (ya está en el lock).
+tokio = { version = "1", features = ["time"] }
