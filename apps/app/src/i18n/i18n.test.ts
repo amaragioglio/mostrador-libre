@@ -38,6 +38,7 @@ describe("base de traducciones", () => {
       exchangeRate: es.exchangeRate,
       catalogImport: es.catalogImport,
       users: es.users,
+      ticket: es.ticket,
     };
     expect(esAR.showcase.brand).toBe("Mostrador Libre · Argentina");
   });

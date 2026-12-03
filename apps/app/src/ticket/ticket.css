@@ -1,0 +1,80 @@
+.ticket-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-bottom: var(--space-6);
+}
+.ticket-toolbar .showcase-hint {
+  margin: 0;
+}
+.ticket-print-area {
+  display: inline-block;
+}
+.ticket {
+  width: 80mm;
+  padding: 4mm;
+  background: #fff;
+  color: #000;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.ticket-58 {
+  width: 58mm;
+}
+.ticket-80 {
+  width: 80mm;
+}
+.ticket-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ticket-text-left {
+  text-align: left;
+}
+.ticket-text-center {
+  text-align: center;
+}
+.ticket-text-right {
+  text-align: right;
+}
+.ticket-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  white-space: pre-wrap;
+}
+.ticket-row span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ticket-row span:last-child {
+  flex-shrink: 0;
+  text-align: right;
+}
+.ticket-divider {
+  border-top: 1px dashed #000;
+  margin: 4px 0;
+}
+
+/* Al imprimir solo sale el ticket: se oculta el resto de la app. */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .ticket-print-area,
+  .ticket-print-area * {
+    visibility: visible;
+  }
+  .ticket-print-area {
+    position: absolute;
+    left: 0;
+    top: 0;
+  }
+  .ticket {
+    box-shadow: none;
+  }
+  @page {
+    margin: 0;
+  }
+}
