@@ -1,5 +1,8 @@
 use tauri_plugin_sql::{Migration, MigrationKind};
 
+#[cfg(test)]
+mod transaction_poc;
+
 /// Base local del comercio. Debe ser igual a `DATABASE_URL` en
 /// `apps/app/src/db/database.ts`. El plugin la guarda en la carpeta de
 /// configuración de la app.
