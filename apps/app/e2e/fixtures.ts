@@ -2,11 +2,41 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { SqlDriver } from "@mostrador-libre/db";
 import { test as base } from "@playwright/test";
 
 interface Statement {
   sql: string;
   params?: SQLInputValue[];
+}
+
+/** Filas como listas, en el orden de las columnas: igual que `db_select` en Rust. */
+function all(sqlite: DatabaseSync, { sql, params }: Statement): unknown[][] {
+  const statement = sqlite.prepare(sql);
+  statement.setReturnArrays(true);
+  // `setReturnArrays` cambia la forma de las filas; los tipos de node:sqlite no lo reflejan.
+  return statement.all(...(params ?? [])) as unknown as unknown[][];
+}
+
+/** Como `db_transaction` en Rust: todas las sentencias en una transacción. */
+function transaction(sqlite: DatabaseSync, statements: Statement[]): unknown[][][] {
+  sqlite.exec("BEGIN");
+  try {
+    const results = statements.map((statement) => all(sqlite, statement));
+    sqlite.exec("COMMIT");
+    return results;
+  } catch (error) {
+    sqlite.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+/** Para cargar datos desde la prueba con `createDatabase`, por el mismo camino que la app. */
+export function sqliteDriver(sqlite: DatabaseSync): SqlDriver {
+  return {
+    select: async (sql, params) => all(sqlite, { sql, params }),
+    transaction: async (statements) => transaction(sqlite, statements),
+  };
 }
 
 interface TestStorage {
@@ -43,11 +73,6 @@ export const test = base.extend<{ storage: TestStorage }>({
         command: string,
         args: { sql?: string; params?: SQLInputValue[]; statements?: Statement[] },
       ) => {
-        const all = ({ sql, params }: Statement) => {
-          const statement = storage.sqlite.prepare(sql);
-          statement.setReturnArrays(true);
-          return statement.all(...(params ?? []));
-        };
         if (command === "db_select") {
           const statement = { sql: args.sql ?? "", params: args.params ?? [] };
           if (
@@ -57,7 +82,7 @@ export const test = base.extend<{ storage: TestStorage }>({
           ) {
             throw new Error("Error simulado del disco");
           }
-          return all(statement);
+          return all(storage.sqlite, statement);
         }
         if (command === "db_transaction") {
           const statements = args.statements ?? [];
@@ -67,16 +92,7 @@ export const test = base.extend<{ storage: TestStorage }>({
           }
           if (storage.writeDelay > 0)
             await new Promise((resolve) => setTimeout(resolve, storage.writeDelay));
-          // Como Rust: todas las sentencias en una transacción.
-          storage.sqlite.exec("BEGIN");
-          try {
-            const results = statements.map(all);
-            storage.sqlite.exec("COMMIT");
-            return results;
-          } catch (error) {
-            storage.sqlite.exec("ROLLBACK");
-            throw error;
-          }
+          return transaction(storage.sqlite, statements);
         }
         throw new Error(`Comando inesperado: ${command}`);
       },
