@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { messages } from "@/i18n";
 import { Catalog } from "./catalog/Catalog";
 import { ExchangeRatePanel } from "./exchange-rate/ExchangeRatePanel";
+import { SaleScreen } from "./sale/SaleScreen";
 import { UserAccess, UserManagement } from "./users/UserAccess";
 
 export function App({ database }: { database: Database }) {
@@ -12,6 +13,7 @@ export function App({ database }: { database: Database }) {
   const authentication = useMemo(() => createAuthentication(database), [database]);
   const [session, setSession] = useState<UserSession>();
   const [showUsers, setShowUsers] = useState(false);
+  const [showSale, setShowSale] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">(() =>
     typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches
       ? "dark"
@@ -50,6 +52,7 @@ export function App({ database }: { database: Database }) {
                   authentication.signOut();
                   setSession(undefined);
                   setShowUsers(false);
+                  setShowSale(false);
                 }}
               >
                 {messages.users.switchUser}
@@ -63,14 +66,25 @@ export function App({ database }: { database: Database }) {
                   {showUsers ? messages.catalog.title : messages.users.manage}
                 </Button>
               )}
+              <Button
+                variant="outline"
+                aria-pressed={showSale}
+                onClick={() => {
+                  setShowSale(!showSale);
+                  setShowUsers(false);
+                }}
+              >
+                {showSale ? messages.catalog.title : messages.sale.title}
+              </Button>
             </div>
+            <SaleScreen database={database} active={showSale && !showUsers} />
             {showUsers && canPerform(session.user, "user.manage") ? (
               <UserManagement authentication={authentication} session={session} />
             ) : (
-              <>
+              <div hidden={showSale}>
                 <ExchangeRatePanel database={database} />
                 <Catalog database={database} authentication={authentication} session={session} />
-              </>
+              </div>
             )}
           </>
         ) : (
