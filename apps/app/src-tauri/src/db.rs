@@ -567,7 +567,10 @@ impl Database {
         Migrator::new(MigrationList(self.migrations))
             .await
             .map_err(|e| format!("No se pudieron leer las migraciones: {e}"))?
-            .run(&mut **conn)
+            // `run_direct` y no `run(&mut conn)`: con `run`, el futuro no es `Send`
+            // para cualquier lifetime y Tauri no acepta el comando (sqlx lo
+            // documenta junto a `run_direct`).
+            .run_direct(&mut **conn)
             .await
             .map_err(|e| format!("No se pudo poner al día el respaldo restaurado: {e}"))?;
         drop(lease.0.take());
