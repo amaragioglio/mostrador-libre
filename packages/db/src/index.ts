@@ -7,8 +7,15 @@ export {
   createAuthentication,
   type UserSession,
 } from "./authentication";
-export { createDatabase, type Database, type SqlDriver, type SqlRow } from "./client";
-export { configureSqlite, DatabaseSetupError } from "./configure";
+export {
+  createDatabase,
+  type Database,
+  InvalidSqlParamError,
+  type SqlDriver,
+  type SqlParam,
+  type SqlRow,
+  type SqlStatement,
+} from "./client";
 export {
   type ExchangeRateInput,
   getExchangeRateForDate,
@@ -31,6 +38,5 @@ export {
   type SkippedImport,
   updateProduct,
 } from "./products";
-export { DuplicateColumnError } from "./row-shape";
 export * as schema from "./schema";
 export { getSetting, setSetting } from "./settings";

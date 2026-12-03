@@ -79,7 +79,7 @@ jobs:
       - name: Compilar la app
         run: pnpm --filter @mostrador-libre/app tauri build -- --locked
 
-      # Pruebas de la parte nativa (hoy, la prueba de concepto del ADR 0007).
+      # Pruebas de la parte nativa: el acceso a la base (db.rs) y la prueba de concepto del ADR 0007.
       # Van después del build porque la app necesita la interfaz ya compilada
       # en apps/app/dist. Este es el único workflow que ya tiene Rust instalado.
       - name: Pruebas de Rust
