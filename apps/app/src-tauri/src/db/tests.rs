@@ -182,7 +182,7 @@ fn a_transaction_returns_the_rows_of_each_statement() {
             .unwrap();
         assert_eq!(results, vec![vec![], vec![vec![json!("p1"), json!(1250)]]]);
 
-        assert_eq!(db.transaction(&[]).await.unwrap(), Vec::<Vec<_>>::new());
+        assert_eq!(db.transaction(&[]).await.unwrap(), Vec::<Vec<Vec<Value>>>::new());
         db.close().await;
     });
 }
