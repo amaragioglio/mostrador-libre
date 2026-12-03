@@ -1,6 +1,6 @@
 # 0007 — Cómo se guarda una venta entera y qué SQL puede ejecutar la interfaz
 
-**Estado:** propuesta · **Fecha:** 2026-12-02 · **Issues:** #25, #30
+**Estado:** aceptada (opción C, aprobada por Andrés el 2026-12-02) · **Fecha:** 2026-12-02 · **Issues:** #25, #30
 
 ## Contexto
 
