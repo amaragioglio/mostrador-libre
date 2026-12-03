@@ -1,5 +1,6 @@
 import { messages } from "../src/i18n";
 import { expect, test } from "./fixtures";
+import { setupOwner } from "./user-helpers";
 
 const t = messages.catalogImport;
 
@@ -15,6 +16,7 @@ test("importa las filas válidas y muestra la vista previa con los errores", asy
   storage,
 }) => {
   await page.goto("/");
+  await setupOwner(page);
   await page.getByRole("button", { name: t.open, exact: true }).click();
   await page
     .getByLabel(t.chooseFile)
