@@ -9,6 +9,14 @@ export {
 } from "./authentication";
 export { createDatabase, type Database, type SqlDriver, type SqlRow } from "./client";
 export { configureSqlite, DatabaseSetupError } from "./configure";
+export {
+  type ExchangeRateInput,
+  getExchangeRateForDate,
+  type SavedExchangeRate,
+  type SaveExchangeRateOptions,
+  saveExchangeRate,
+  toLocalIsoDate,
+} from "./exchange-rates";
 export { uuidv7 } from "./id";
 export {
   createProduct,

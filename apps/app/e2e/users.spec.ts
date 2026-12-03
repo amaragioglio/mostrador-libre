@@ -31,7 +31,9 @@ test("primer dueño, alta de cajero, cambio rápido y permisos sobreviven al rei
   await page.getByLabel(messages.catalog.name, { exact: true }).fill("Arroz");
   await page.getByLabel(messages.catalog.price, { exact: true }).fill("12,50");
   await page.getByRole("button", { name: messages.catalog.save, exact: true }).click();
-  await expect(page.getByRole("status")).toContainText(messages.catalog.created);
+  await expect(page.getByTestId("catalog").getByRole("status")).toContainText(
+    messages.catalog.created,
+  );
   await page.getByRole("button", { name: t.manage, exact: true }).click();
   await page.getByLabel(t.name, { exact: true }).fill("Ana");
   await page.getByLabel(t.pin, { exact: true }).fill("0456");

@@ -4,6 +4,7 @@ import { Button } from "@mostrador-libre/ui";
 import { useMemo, useState } from "react";
 import { messages } from "@/i18n";
 import { Catalog } from "./catalog/Catalog";
+import { ExchangeRatePanel } from "./exchange-rate/ExchangeRatePanel";
 import { UserAccess, UserManagement } from "./users/UserAccess";
 
 export function App({ database }: { database: Database }) {
@@ -66,7 +67,10 @@ export function App({ database }: { database: Database }) {
             {showUsers && canPerform(session.user, "user.manage") ? (
               <UserManagement authentication={authentication} session={session} />
             ) : (
-              <Catalog database={database} authentication={authentication} session={session} />
+              <>
+                <ExchangeRatePanel database={database} />
+                <Catalog database={database} authentication={authentication} session={session} />
+              </>
             )}
           </>
         ) : (

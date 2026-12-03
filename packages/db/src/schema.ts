@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import {
   type AnySQLiteColumn,
   check,
+  index,
   integer,
   sqliteTable,
   text,
@@ -109,6 +110,52 @@ export const settings = sqliteTable(
       "settings_timestamps_are_integers",
       sql`typeof(${col(table.createdAt)}) = 'integer' and typeof(${col(table.updatedAt)}) = 'integer'`,
     ),
+  ],
+);
+
+export const exchangeRates = sqliteTable(
+  "exchange_rates",
+  {
+    id: text("id").primaryKey(),
+    from: text("from").notNull(),
+    to: text("to").notNull(),
+    /** Tasa como texto decimal canónico con punto (p. ej. "36.5"). Nunca float. */
+    rate: text("rate").notNull(),
+    /** Día calendario local desde el que vale la tasa: "YYYY-MM-DD" en texto. */
+    effectiveAt: text("effective_at").notNull(),
+    /** Quién la cargó. Sin usuarios todavía (issue #38) queda null. */
+    createdBy: text("created_by"),
+    ...timestamps,
+  },
+  (table) => [
+    check("exchange_rates_currencies_differ", sql`${col(table.from)} != ${col(table.to)}`),
+    check("exchange_rates_from_is_supported", sql`${col(table.from)} in (${currencyList})`),
+    check("exchange_rates_to_is_supported", sql`${col(table.to)} in (${currencyList})`),
+    /*
+     * La tasa es texto, nunca un número con decimales: SQLite no tiene tipo
+     * decimal y un REAL perdería precisión (regla 1, ADR 0003). Se exige un
+     * decimal canónico con punto, sin un segundo punto y mayor que cero.
+     */
+    check(
+      "exchange_rates_rate_is_text",
+      sql`typeof(${col(table.rate)}) = 'text'
+        and length(${col(table.rate)}) > 0
+        and ${col(table.rate)} not glob '*[^0-9.]*'
+        and ${col(table.rate)} not glob '*..*'
+        and ${col(table.rate)} not glob '.*'
+        and ${col(table.rate)} not glob '*.'
+        and instr(substr(${col(table.rate)}, instr(${col(table.rate)}, '.') + 1), '.') = 0
+        and ${col(table.rate)} glob '*[1-9]*'`,
+    ),
+    check(
+      "exchange_rates_effective_at_is_date",
+      sql`${col(table.effectiveAt)} glob '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'`,
+    ),
+    check(
+      "exchange_rates_timestamps_are_integers",
+      sql`typeof(${col(table.createdAt)}) = 'integer' and typeof(${col(table.updatedAt)}) = 'integer' and typeof(${col(table.effectiveAt)}) = 'text'`,
+    ),
+    index("exchange_rates_from_to_effective_idx").on(table.from, table.to, table.effectiveAt),
   ],
 );
 
