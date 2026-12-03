@@ -4,6 +4,8 @@ dist/
 build/
 .turbo/
 coverage/
+playwright-report/
+test-results/
 target/
 apps/app/src-tauri/gen/*
 !apps/app/src-tauri/gen/android/

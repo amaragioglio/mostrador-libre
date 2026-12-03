@@ -13,10 +13,10 @@ const root = createRoot(container);
 
 // La base (con sus migraciones) tiene que estar lista antes de mostrar la app.
 openDatabase().then(
-  () => {
+  (database) => {
     root.render(
       <StrictMode>
-        <App />
+        <App database={database} />
       </StrictMode>,
     );
   },

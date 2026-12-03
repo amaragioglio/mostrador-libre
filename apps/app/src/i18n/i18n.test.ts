@@ -33,6 +33,7 @@ describe("base de traducciones", () => {
     const esAR: Messages = {
       showcase: { ...es.showcase, brand: "Mostrador Libre · Argentina" },
       database: es.database,
+      catalog: es.catalog,
     };
     expect(esAR.showcase.brand).toBe("Mostrador Libre · Argentina");
   });
