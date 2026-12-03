@@ -506,13 +506,15 @@ impl Backups {
 
         // La base de ahora se guarda antes de pisarla. Si está dañada y no se
         // puede copiar, se restaura igual: es justo para lo que sirve el respaldo.
-        let previous_saved_as = match db.local_time("%Y-%m-%d-%H%M%S").await {
-            Ok(stamp) => {
-                let name = format!("{BEFORE_RESTORE_PREFIX}{stamp}{EXTENSION}");
-                self.write_checked(db, &name).await.ok().map(|()| name)
+        let mut previous_saved_as = None;
+        let stamp = db.local_time("%Y-%m-%d-%H%M%S").await;
+        if let Ok(stamp) = stamp {
+            let name = format!("{BEFORE_RESTORE_PREFIX}{stamp}{EXTENSION}");
+            let saved = self.write_checked(db, &name).await;
+            if saved.is_ok() {
+                previous_saved_as = Some(name);
             }
-            Err(_) => None,
-        };
+        }
 
         db.restore_from(&source).await?;
         rotate(&self.dir)?;

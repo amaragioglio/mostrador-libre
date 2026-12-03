@@ -515,7 +515,7 @@ impl Database {
     }
 
     /// La fecha y hora del equipo con un formato de `strftime` de SQLite.
-    pub(crate) async fn local_time(&self, format: &str) -> Result<String, String> {
+    pub(crate) async fn local_time(&self, format: &'static str) -> Result<String, String> {
         sqlx::query_scalar("select strftime(?, 'now', 'localtime')")
             // Valores propios, no prestados: el futuro tiene que ser `Send`
             // para cualquier lifetime (comandos de Tauri), igual que `bind_all`.
