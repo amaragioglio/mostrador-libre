@@ -7,6 +7,7 @@ import {
   deactivateProduct,
   findActiveProductByBarcode,
   getProduct,
+  importProducts,
   listActiveProducts,
   ProductNotFoundError,
   updateProduct,
@@ -255,5 +256,30 @@ describe("deactivateProduct", () => {
 
   it("falla si el producto no existe", async () => {
     await expect(deactivateProduct(t.db, "no-existe")).rejects.toThrow(ProductNotFoundError);
+  });
+});
+
+describe("importProducts", () => {
+  it("importa las filas válidas y devuelve los productos", async () => {
+    const result = await importProducts(t.db, [tomato, rice], created);
+    expect(result.imported).toHaveLength(2);
+    expect(result.skipped).toEqual([]);
+    expect(await listActiveProducts(t.db)).toHaveLength(2);
+  });
+
+  it("salta la fila cuyo código de barras ya usa otro activo", async () => {
+    await createProduct(t.db, rice, created);
+    const result = await importProducts(t.db, [tomato, rice], later);
+
+    expect(result.imported).toEqual([expect.objectContaining({ name: "Tomate perita" })]);
+    expect(result.skipped).toEqual([{ input: rice, reason: "duplicate_barcode" }]);
+  });
+
+  it("salta la fila que falla por otra razón y la informa", async () => {
+    const invalid = { ...tomato, price: money(-1, "USD") };
+    const result = await importProducts(t.db, [invalid, rice], created);
+
+    expect(result.imported).toEqual([expect.objectContaining({ name: "Arroz 1 kg" })]);
+    expect(result.skipped).toEqual([{ input: invalid, reason: "error" }]);
   });
 });

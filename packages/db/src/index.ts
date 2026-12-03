@@ -31,8 +31,11 @@ export {
   deactivateProduct,
   findActiveProductByBarcode,
   getProduct,
+  type ImportProductsResult,
+  importProducts,
   listActiveProducts,
   ProductNotFoundError,
+  type SkippedImport,
   updateProduct,
 } from "./products";
 export * as schema from "./schema";

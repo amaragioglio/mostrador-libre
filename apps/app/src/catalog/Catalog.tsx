@@ -8,6 +8,7 @@ import {
 import { Alert, Button, Field, ProductCard } from "@mostrador-libre/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { messages } from "@/i18n";
+import { CatalogImport } from "./CatalogImport";
 import { ProductEditor } from "./ProductEditor";
 import { catalogLocale, filterProducts } from "./product-form";
 
@@ -28,6 +29,7 @@ export function Catalog({
   const [query, setQuery] = useState("");
   const [editor, setEditor] = useState<{ product?: Product } | null>(null);
   const [feedback, setFeedback] = useState<string>();
+  const [importer, setImporter] = useState(false);
 
   const load = useCallback(() => {
     const request = ++latest.current;
@@ -70,15 +72,27 @@ export function Catalog({
             onChange={(event) => setQuery(event.target.value)}
           />
           {canManage && (
-            <Button
-              disabled={!products || editor !== null}
-              onClick={() => {
-                setFeedback(undefined);
-                setEditor({});
-              }}
-            >
-              {t.create}
-            </Button>
+            <>
+              <Button
+                disabled={!products || editor !== null || importer}
+                onClick={() => {
+                  setFeedback(undefined);
+                  setEditor({});
+                }}
+              >
+                {t.create}
+              </Button>
+              <Button
+                variant="outline"
+                disabled={!products || editor !== null || importer}
+                onClick={() => {
+                  setFeedback(undefined);
+                  setImporter(true);
+                }}
+              >
+                {messages.catalogImport.open}
+              </Button>
+            </>
           )}
           {error ? (
             <>
@@ -107,7 +121,7 @@ export function Catalog({
                   price={`${formatMoney(product.price, catalogLocale)} · ${product.price.currency}`}
                   unit={t.units[product.saleUnit]}
                   readOnly={!canManage}
-                  disabled={editor !== null}
+                  disabled={editor !== null || importer}
                   onClick={() => {
                     setFeedback(undefined);
                     setEditor({ product });
@@ -135,6 +149,18 @@ export function Catalog({
               setEditor(null);
               setQuery("");
               setFeedback(message);
+            }}
+          />
+        )}
+        {importer && canManage && (
+          <CatalogImport
+            database={database}
+            onCancel={() => setImporter(false)}
+            onDone={(message) => {
+              setImporter(false);
+              setQuery("");
+              setFeedback(message);
+              load();
             }}
           />
         )}

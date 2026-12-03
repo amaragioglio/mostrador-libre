@@ -197,3 +197,39 @@ export async function deactivateProduct(
   await db.update(products).set({ active: false, updatedAt: now }).where(eq(products.id, id));
   return getExistingProduct(db, id);
 }
+
+/** Por qué se saltó una fila al importar el catálogo. */
+export interface SkippedImport {
+  input: ProductInput;
+  reason: "duplicate_barcode" | "error";
+}
+
+export interface ImportProductsResult {
+  imported: Product[];
+  skipped: SkippedImport[];
+}
+
+/**
+ * Importa de a una las filas ya validadas (vienen de `parseCatalogImport` de
+ * `core`). Las que chocan con un código de barras activo o fallan se saltean y
+ * se informan; las demás se guardan.
+ */
+export async function importProducts(
+  db: Database,
+  inputs: readonly ProductInput[],
+  now: Date = new Date(),
+): Promise<ImportProductsResult> {
+  const imported: Product[] = [];
+  const skipped: SkippedImport[] = [];
+  for (const input of inputs) {
+    try {
+      imported.push(await createProduct(db, input, now));
+    } catch (error) {
+      skipped.push({
+        input,
+        reason: error instanceof DuplicateBarcodeError ? "duplicate_barcode" : "error",
+      });
+    }
+  }
+  return { imported, skipped };
+}
