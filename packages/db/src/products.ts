@@ -7,7 +7,7 @@ import {
   productInputSchema,
   quantityUnitSchema,
 } from "@mostrador-libre/core";
-import { and, asc, eq, ne } from "drizzle-orm";
+import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import type { Database } from "./client";
 import { uuidv7 } from "./id";
 import { products } from "./schema";
@@ -210,26 +210,71 @@ export interface ImportProductsResult {
 }
 
 /**
- * Importa de a una las filas ya validadas (vienen de `parseCatalogImport` de
- * `core`). Las que chocan con un código de barras activo o fallan se saltean y
- * se informan; las demás se guardan.
+ * Importa las filas ya validadas (vienen de `parseCatalogImport` de `core`).
+ * Las que no pasan el esquema o chocan con un código de barras activo (o con
+ * una fila anterior del mismo archivo) se saltean y se informan.
+ *
+ * Las demás se guardan **todas juntas o ninguna**: viajan en un solo
+ * `db.batch`, o sea una sola llamada a `db_transaction` (ADR 0007). Si la
+ * importación se corta a la mitad (por ejemplo, alguien cargó ese código en
+ * el medio), no queda la mitad del catálogo: se lanza el error y no se guarda nada.
  */
 export async function importProducts(
   db: Database,
   inputs: readonly ProductInput[],
   now: Date = new Date(),
 ): Promise<ImportProductsResult> {
-  const imported: Product[] = [];
-  const skipped: SkippedImport[] = [];
-  for (const input of inputs) {
-    try {
-      imported.push(await createProduct(db, input, now));
-    } catch (error) {
-      skipped.push({
-        input,
-        reason: error instanceof DuplicateBarcodeError ? "duplicate_barcode" : "error",
-      });
-    }
+  const skipped: (SkippedImport & { index: number })[] = [];
+  const valid: { index: number; product: ReturnType<typeof productInputSchema.parse> }[] = [];
+  inputs.forEach((input, index) => {
+    const parsed = productInputSchema.safeParse(input);
+    if (parsed.success) valid.push({ index, product: parsed.data });
+    else skipped.push({ input, reason: "error", index });
+  });
+
+  // Códigos que ya usa un producto activo, en una sola consulta.
+  const barcodes = [
+    ...new Set(valid.flatMap(({ product }) => (product.barcode === null ? [] : [product.barcode]))),
+  ];
+  const taken = new Set<string>();
+  if (barcodes.length > 0) {
+    const owners = await db
+      .select({ barcode: products.barcode })
+      .from(products)
+      .where(and(eq(products.active, true), inArray(products.barcode, barcodes)));
+    for (const { barcode } of owners) if (barcode !== null) taken.add(barcode);
   }
-  return { imported, skipped };
+
+  const inserts = [];
+  for (const { index, product } of valid) {
+    if (product.barcode !== null && taken.has(product.barcode)) {
+      skipped.push({ input: inputs[index] as ProductInput, reason: "duplicate_barcode", index });
+      continue;
+    }
+    if (product.barcode !== null) taken.add(product.barcode);
+    inserts.push(
+      db
+        .insert(products)
+        .values({
+          id: uuidv7(now.getTime()),
+          name: product.name,
+          barcode: product.barcode,
+          saleUnit: product.saleUnit,
+          priceMinor: product.price.minor,
+          currency: product.price.currency,
+          active: true,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning(),
+    );
+  }
+
+  const report = skipped
+    .sort((a, b) => a.index - b.index)
+    .map(({ input, reason }) => ({ input, reason }));
+  const [first, ...rest] = inserts;
+  if (!first) return { imported: [], skipped: report };
+  const saved = await db.batch([first, ...rest]);
+  return { imported: saved.flat().map(toProduct), skipped: report };
 }

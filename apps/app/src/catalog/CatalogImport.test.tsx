@@ -5,7 +5,7 @@ import { messages } from "@/i18n";
 import { CatalogImport } from "./CatalogImport";
 
 describe("pantalla de importar catálogo", () => {
-  const database = createDatabase({ execute: async () => ({}), select: async () => [] });
+  const database = createDatabase({ select: async () => [], transaction: async () => [] });
   const html = renderToStaticMarkup(
     <CatalogImport database={database} onDone={() => {}} onCancel={() => {}} />,
   );

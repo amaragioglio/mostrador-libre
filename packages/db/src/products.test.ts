@@ -1,5 +1,5 @@
 import { money } from "@mostrador-libre/core";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDatabase } from "./client";
 import {
   createProduct,
@@ -273,6 +273,40 @@ describe("importProducts", () => {
 
     expect(result.imported).toEqual([expect.objectContaining({ name: "Tomate perita" })]);
     expect(result.skipped).toEqual([{ input: rice, reason: "duplicate_barcode" }]);
+  });
+
+  it("salta la 2.ª fila con el mismo código de barras del mismo archivo", async () => {
+    const copy = { ...rice, name: "Arroz otra marca" };
+    const result = await importProducts(t.db, [rice, tomato, copy], created);
+
+    expect(result.imported.map((p) => p.name)).toEqual(["Arroz 1 kg", "Tomate perita"]);
+    expect(result.skipped).toEqual([{ input: copy, reason: "duplicate_barcode" }]);
+  });
+
+  it("guarda todas las filas en una sola transacción", async () => {
+    const transaction = vi.fn(t.driver.transaction);
+    const db = createDatabase({ select: t.driver.select, transaction });
+    await importProducts(db, [tomato, rice, { ...tomato, name: "Papa" }], created);
+
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(transaction.mock.calls[0]?.[0]).toHaveLength(3);
+    expect(await listActiveProducts(t.db)).toHaveLength(3);
+  });
+
+  it("si se corta a la mitad, no queda ningún producto de la importación", async () => {
+    // Entre la revisión de códigos y la escritura, alguien carga el arroz:
+    // la 2.ª sentencia choca con el índice único y la importación entera se deshace.
+    const db = createDatabase({
+      select: t.driver.select,
+      async transaction(statements) {
+        await createProduct(t.db, rice, created);
+        return t.driver.transaction(statements);
+      },
+    });
+    await expect(importProducts(db, [tomato, rice], later)).rejects.toThrow();
+
+    const names = (await listActiveProducts(t.db)).map((p) => p.name);
+    expect(names).toEqual(["Arroz 1 kg"]);
   });
 
   it("salta la fila que falla por otra razón y la informa", async () => {
