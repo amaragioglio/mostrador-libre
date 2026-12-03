@@ -15,7 +15,7 @@ async function create(page: Page, name: string, unit = "unit", currency = "ARS",
   await page.getByLabel(t.currency, { exact: true }).selectOption(currency);
   await page.getByLabel(t.price, { exact: true }).fill("12,50");
   await page.getByRole("button", { name: t.save, exact: true }).click();
-  await expect(page.getByRole("status")).toContainText(t.created);
+  await expect(page.getByRole("status").filter({ hasText: t.created })).toBeVisible();
 }
 
 async function capture(page: Page, name: string) {
@@ -29,7 +29,7 @@ test("alta, búsqueda, edición y desactivación persisten sin borrar", async ({
   storage,
 }, info) => {
   await page.goto("/");
-  await expect(page.getByRole("status")).toContainText(t.empty);
+  await expect(page.getByRole("status").filter({ hasText: t.empty })).toBeVisible();
   await create(page, "Arroz", "unit", "ARS", "00123");
   await create(page, "Tomate", "kg", "USD");
   await create(page, "Leche", "l", "VES");
@@ -44,7 +44,7 @@ test("alta, búsqueda, edición y desactivación persisten sin borrar", async ({
   await page.getByLabel(t.price, { exact: true }).fill("1.234,50");
   await capture(page, `02-edicion-${info.project.name}`);
   await page.getByRole("button", { name: t.save, exact: true }).click();
-  await expect(page.getByRole("status")).toContainText(t.updated);
+  await expect(page.getByRole("status").filter({ hasText: t.updated })).toBeVisible();
   await page.reload();
   await page.getByRole("button", { name: /Arroz integral.*ARS/ }).click();
   await expect(page.getByLabel(t.price, { exact: true })).toHaveValue("1.234,50");
@@ -96,7 +96,7 @@ test("validación y código repetido mantienen el formulario para corregir", asy
   expect(storage.sqlite.prepare("select count(*) as total from products").get()?.total).toBe(1);
   await page.getByLabel(t.barcode, { exact: true }).fill("00456");
   await page.getByRole("button", { name: t.save, exact: true }).click();
-  await expect(page.getByRole("status")).toContainText(t.created);
+  await expect(page.getByRole("status").filter({ hasText: t.created })).toBeVisible();
   await page.getByRole("button", { name: /Otro arroz.*CLP/ }).click();
   await page.getByLabel(t.barcode, { exact: true }).fill("00123");
   await page.getByRole("button", { name: t.save, exact: true }).click();
@@ -117,7 +117,7 @@ test("reintenta carga y escrituras fallidas, sin perder datos ni duplicar al pul
   await expect(page.getByRole("alert")).toContainText(t.errors.load);
   storage.failNext = undefined;
   await page.getByRole("button", { name: t.retry }).click();
-  await expect(page.getByRole("status")).toContainText(t.empty);
+  await expect(page.getByRole("status").filter({ hasText: t.empty })).toBeVisible();
   await page.getByRole("button", { name: t.create, exact: true }).click();
   await page.getByLabel(t.name, { exact: true }).fill("Leche");
   await page.getByLabel(t.price, { exact: true }).fill("0");
@@ -132,7 +132,7 @@ test("reintenta carga y escrituras fallidas, sin perder datos ni duplicar al pul
       button.click();
       button.click();
     });
-  await expect(page.getByRole("status")).toContainText(t.created);
+  await expect(page.getByRole("status").filter({ hasText: t.created })).toBeVisible();
   expect(storage.sqlite.prepare("select count(*) as total from products").get()?.total).toBe(1);
   await page.getByRole("button", { name: /Leche.*ARS/ }).click();
   await page.getByRole("button", { name: t.deactivate, exact: true }).click();
@@ -154,7 +154,7 @@ test("cancelar descarta cambios y la búsqueda sin resultados se anuncia", async
   await expect(page.getByLabel(t.name, { exact: true })).toHaveValue("Tomate");
   await page.getByRole("button", { name: t.cancel, exact: true }).click();
   await page.getByLabel(t.search, { exact: true }).fill("inexistente");
-  await expect(page.getByRole("status").last()).toHaveText(t.noResults);
+  await expect(page.getByRole("status").filter({ hasText: t.noResults })).toBeVisible();
   await page.getByRole("button", { name: messages.showcase.theme }).click();
   await expect(page.locator(".showcase")).toHaveClass("showcase dark");
 });
