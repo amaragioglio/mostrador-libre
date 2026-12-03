@@ -446,14 +446,17 @@ impl Backups {
     async fn write_checked(&self, db: &Database, name: &str) -> Result<(), String> {
         let partial = self.dir.join(format!(".{name}.tmp"));
         let _ = std::fs::remove_file(&partial);
-        let result = async {
-            db.copy_to(&partial).await?;
-            standalone(&partial).await?;
-            validate(db, &partial).await?;
-            std::fs::rename(&partial, self.dir.join(name))
-                .map_err(|e| format!("No se pudo guardar el respaldo: {e}"))
+        let mut result = db.copy_to(&partial).await;
+        if result.is_ok() {
+            result = standalone(&partial).await;
         }
-        .await;
+        if result.is_ok() {
+            result = validate(db, &partial).await.map(|_| ());
+        }
+        if result.is_ok() {
+            result = std::fs::rename(&partial, self.dir.join(name))
+                .map_err(|e| format!("No se pudo guardar el respaldo: {e}"));
+        }
         if result.is_err() {
             let _ = std::fs::remove_file(&partial);
         }

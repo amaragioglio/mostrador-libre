@@ -101,6 +101,7 @@ pub(crate) const MIGRATIONS: &[MigrationSpec] = &[
     ),
 ];
 
+#[derive(Debug)]
 struct MigrationList(&'static [MigrationSpec]);
 
 fn migration(&(version, description, sql): &MigrationSpec) -> Migration {
@@ -516,7 +517,9 @@ impl Database {
     /// La fecha y hora del equipo con un formato de `strftime` de SQLite.
     pub(crate) async fn local_time(&self, format: &str) -> Result<String, String> {
         sqlx::query_scalar("select strftime(?, 'now', 'localtime')")
-            .bind(format)
+            // Valores propios, no prestados: el futuro tiene que ser `Send`
+            // para cualquier lifetime (comandos de Tauri), igual que `bind_all`.
+            .bind(format.to_owned())
             .fetch_one(&self.readers)
             .await
             .map_err(sql_error)
@@ -536,7 +539,7 @@ impl Database {
         let mut lease = Lease(Some(self.writer.acquire().await.map_err(sql_error)?));
         let conn = lease.0.as_mut().expect("recién tomada");
         sqlx::query("VACUUM INTO ?")
-            .bind(target)
+            .bind(target.to_owned())
             .persistent(false)
             .execute(&mut **conn)
             .await
