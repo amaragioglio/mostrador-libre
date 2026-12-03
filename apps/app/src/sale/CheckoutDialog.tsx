@@ -21,8 +21,8 @@ import { type Database, getExchangeRateForDate, uuidv7 } from "@mostrador-libre/
 import { Alert, Button, Field, NumericKeypad } from "@mostrador-libre/ui";
 import { useEffect, useRef, useState } from "react";
 import { messages } from "@/i18n";
-import { catalogLocale } from "../catalog/product-form";
 import { isToday } from "../exchange-rate/exchange-rate-form";
+import { useStoreConfiguration } from "../store/StoreConfiguration";
 import { amountInput, checkoutError, parsePayment, quickAmounts, submitCheckout } from "./checkout";
 import { SaleDialog } from "./SaleDialog";
 
@@ -42,6 +42,7 @@ export function CheckoutDialog({
   onNewSale: () => void;
 }) {
   const t = messages.checkout;
+  const { locale: catalogLocale } = useStoreConfiguration();
   const [payments, setPayments] = useState<(Payment & { id: string })[]>([]);
   const [method, setMethod] = useState<PaymentMethod>(enabledMethods[0] ?? "cash");
   const [currencyRequest, setCurrencyRequest] = useState<{ currency: CurrencyCode }>({
@@ -121,7 +122,7 @@ export function CheckoutDialog({
 
   function addPayment() {
     if (locked.current || !rateReady) return;
-    const parsed = parsePayment(method, amount, currency, cart.currency, rate);
+    const parsed = parsePayment(method, amount, currency, cart.currency, rate, catalogLocale);
     if (!parsed.success) {
       setError(t.errors.amount);
       input.current?.focus();
@@ -141,7 +142,7 @@ export function CheckoutDialog({
   }
   function exact() {
     try {
-      setAmount(amountInput(remainingPaymentAmount(cart, payments, currency, rate)));
+      setAmount(amountInput(remainingPaymentAmount(cart, payments, currency, rate), catalogLocale));
       setError(undefined);
       input.current?.focus();
     } catch (error) {
@@ -309,13 +310,13 @@ export function CheckoutDialog({
                   {t.exact}
                 </Button>
                 {method === "cash" &&
-                  quickAmounts(currency).map((value) => (
+                  quickAmounts(currency, catalogLocale).map((value) => (
                     <Button
                       key={value.minor}
                       variant="outline"
                       disabled={pending || !rateReady}
                       onClick={() => {
-                        setAmount(amountInput(value));
+                        setAmount(amountInput(value, catalogLocale));
                         input.current?.focus();
                       }}
                     >

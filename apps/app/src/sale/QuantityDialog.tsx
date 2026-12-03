@@ -2,7 +2,7 @@ import { type Quantity, type QuantityUnit, quantityInputSchema } from "@mostrado
 import { Button, Field, NumericKeypad } from "@mostrador-libre/ui";
 import { useRef, useState } from "react";
 import { messages } from "@/i18n";
-import { catalogLocale } from "../catalog/product-form";
+import { useStoreConfiguration } from "../store/StoreConfiguration";
 import { SaleDialog } from "./SaleDialog";
 
 export function QuantityDialog({
@@ -19,6 +19,7 @@ export function QuantityDialog({
   onCancel: () => void;
 }) {
   const t = messages.sale;
+  const { locale: catalogLocale } = useStoreConfiguration();
   const [value, setValue] = useState(initial);
   const [error, setError] = useState(false);
   const input = useRef<HTMLInputElement>(null);

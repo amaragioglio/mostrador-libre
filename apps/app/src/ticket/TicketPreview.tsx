@@ -8,9 +8,7 @@ import {
 import { Button } from "@mostrador-libre/ui";
 import { useState } from "react";
 import { messages } from "@/i18n";
-
-// Igual que el catálogo, mientras no haya selector de país.
-const ticketLocale = "es-AR";
+import { useStoreConfiguration } from "../store/StoreConfiguration";
 
 function TicketLineView({ line }: { line: TicketLine }) {
   if (line.type === "divider") {
@@ -46,6 +44,7 @@ function ticketKeys(lines: readonly TicketLine[]): string[] {
 
 export function TicketPreview({ sale, store }: { sale: Sale; store: TicketStore }) {
   const t = messages.ticket;
+  const { locale: ticketLocale } = useStoreConfiguration();
   const [width, setWidth] = useState<TicketWidth>(80);
 
   const ticket = buildTicket(

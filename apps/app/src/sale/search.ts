@@ -15,14 +15,14 @@ export function parseSaleSearch(input: string) {
   }
 }
 
-export function saleMatches(products: Product[], input: string) {
+export function saleMatches(products: Product[], input: string, locale: string) {
   const query = input.includes("*") ? (input.split("*")[1] ?? "") : input;
-  return filterProducts(products, query).filter((product) => product.active);
+  return filterProducts(products, query, locale).filter((product) => product.active);
 }
 
 /** Enter prefiere el código exacto; nombres ambiguos requieren elegir un resultado. */
-export function resolveSaleProduct(products: Product[], query: string) {
-  const matches = saleMatches(products, query);
+export function resolveSaleProduct(products: Product[], query: string, locale: string) {
+  const matches = saleMatches(products, query, locale);
   return (
     matches.find((product) => product.barcode === query) ??
     (matches.length === 1 ? matches[0] : undefined)

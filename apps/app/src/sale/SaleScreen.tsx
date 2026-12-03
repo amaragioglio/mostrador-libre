@@ -18,7 +18,7 @@ import { type Database, listActiveProducts, uuidv7 } from "@mostrador-libre/db";
 import { Alert, Button, Field, ProductCard } from "@mostrador-libre/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { messages } from "@/i18n";
-import { catalogLocale } from "../catalog/product-form";
+import { useStoreConfiguration } from "../store/StoreConfiguration";
 import { CheckoutDialog } from "./CheckoutDialog";
 import { QuantityDialog } from "./QuantityDialog";
 import { SaleDialog } from "./SaleDialog";
@@ -27,10 +27,11 @@ import "./sale.css";
 
 export function SaleScreen({ database, active }: { database: Database; active: boolean }) {
   const t = messages.sale;
+  const { locale: catalogLocale, baseCurrency } = useStoreConfiguration();
   const [products, setProducts] = useState<Product[]>();
   const [loadError, setLoadError] = useState(false);
   const [query, setQuery] = useState("");
-  const [cart, setCart] = useState<Cart>(() => emptyCart("ARS"));
+  const [cart, setCart] = useState<Cart>(() => emptyCart(baseCurrency));
   const [error, setError] = useState<string>();
   const [enabledMethods, setEnabledMethods] = useState<readonly PaymentMethod[]>(PAYMENT_METHODS);
   const [dialog, setDialog] = useState<"clear" | "checkout" | null>(null);
@@ -124,7 +125,7 @@ export function SaleScreen({ database, active }: { database: Database; active: b
       focusSearch();
       return;
     }
-    const product = resolveSaleProduct(products ?? [], parsed.query);
+    const product = resolveSaleProduct(products ?? [], parsed.query, catalogLocale);
     if (!product) {
       setError(t.errors.match);
       focusSearch();
@@ -132,7 +133,7 @@ export function SaleScreen({ database, active }: { database: Database; active: b
     }
     choose(product, parsed.quantity);
   }
-  const matches = saleMatches(products ?? [], query);
+  const matches = saleMatches(products ?? [], query, catalogLocale);
   return (
     <div data-testid="sale" hidden={!active}>
       <div className="showcase-intro">
@@ -281,7 +282,7 @@ export function SaleScreen({ database, active }: { database: Database; active: b
           <Button
             variant="destructive"
             onClick={() => {
-              setCart(emptyCart(cart.currency));
+              setCart(emptyCart(baseCurrency));
               setDialog(null);
               setQuery("");
               setError(undefined);
@@ -302,7 +303,7 @@ export function SaleScreen({ database, active }: { database: Database; active: b
           onMethodsChange={setEnabledMethods}
           onCancel={() => setDialog(null)}
           onNewSale={() => {
-            setCart(emptyCart(cart.currency));
+            setCart(emptyCart(baseCurrency));
             setQuery("");
             setError(undefined);
             setDialog(null);

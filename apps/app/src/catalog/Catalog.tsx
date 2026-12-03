@@ -8,9 +8,10 @@ import {
 import { Alert, Button, Field, ProductCard } from "@mostrador-libre/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { messages } from "@/i18n";
+import { useStoreConfiguration } from "../store/StoreConfiguration";
 import { CatalogImport } from "./CatalogImport";
 import { ProductEditor } from "./ProductEditor";
-import { catalogLocale, filterProducts } from "./product-form";
+import { filterProducts } from "./product-form";
 
 export function Catalog({
   database,
@@ -22,6 +23,7 @@ export function Catalog({
   session: UserSession;
 }) {
   const t = messages.catalog;
+  const { locale: catalogLocale } = useStoreConfiguration();
   const canManage = canPerform(session.user, "product.manage");
   const [products, setProducts] = useState<Product[]>();
   const [error, setError] = useState(false);
@@ -51,7 +53,7 @@ export function Catalog({
     };
   }, [load]);
 
-  const visible = filterProducts(products ?? [], query);
+  const visible = filterProducts(products ?? [], query, catalogLocale);
   return (
     <div data-testid="catalog">
       <div className="showcase-intro">
