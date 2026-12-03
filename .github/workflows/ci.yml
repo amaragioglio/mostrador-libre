@@ -6,7 +6,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, feat/32-pantalla-venta]
+    branches: [main]
 
 permissions:
   contents: read

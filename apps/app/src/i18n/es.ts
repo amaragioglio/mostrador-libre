@@ -298,6 +298,26 @@ export const es = {
     openErrorHelp:
       "Cierra la app y vuelve a abrirla. Si el problema sigue, comparte este detalle con quien te da soporte:",
   },
+  ticket: {
+    title: "Ticket no fiscal",
+    demoHint: "Vista previa con una venta de ejemplo. Imprime o guarda como PDF.",
+    width58: "58 mm",
+    width80: "80 mm",
+    print: "Imprimir",
+    close: "Cerrar",
+    nonFiscal: "Comprobante no fiscal",
+    total: "Total",
+    change: "Vuelto",
+    payments: {
+      cash: "Efectivo",
+      mobile_payment: "Pago móvil",
+      transfer: "Transferencia",
+      card: "Tarjeta",
+      zelle: "Zelle",
+      other: "Otro",
+    },
+    units: { unit: "u", kg: "kg", l: "l" },
+  },
 } as const;
 // `es` queda `as const` para que la base sea exacta, pero `Messages` ensancha
 // los textos a `string` (con `Stringify`, el mecanismo compartido): así una
