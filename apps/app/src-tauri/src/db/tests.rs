@@ -168,6 +168,82 @@ fn a_transaction_that_fails_in_the_middle_leaves_nothing_saved() {
     });
 }
 
+fn sale_statements(sale_id: &str, product_id: &str) -> Vec<Statement> {
+    vec![
+        statement(
+            "insert into sales (id, sale_date, currency, total_minor, paid_minor, sold_by, created_at, updated_at) values (?, '2026-12-02', 'USD', 500, 500, 'u1', 1000, 1000)",
+            json!([sale_id]),
+        ),
+        statement(
+            "insert into sale_lines (id, sale_id, position, product_id, product_name, quantity_milli, unit, unit_price_minor, line_total_minor, created_at) values (?, ?, 0, ?, 'Harina', 1000, 'unit', 500, 500, 1000)",
+            json!([format!("{sale_id}-l"), sale_id, product_id]),
+        ),
+        statement(
+            "insert into sale_payments (id, sale_id, position, method, amount_minor, currency, value_minor, created_at) values (?, ?, 0, 'cash', 500, 'USD', 500, 1000)",
+            json!([format!("{sale_id}-p"), sale_id]),
+        ),
+    ]
+}
+
+/// Migración 6 (issue #31): una venta entra entera o no entra, y nunca se borra.
+#[test]
+fn a_sale_is_saved_whole_and_never_deleted() {
+    block_on(async {
+        let dir = TempDir::new();
+        let db = Database::open(&dir.database()).await.unwrap();
+        db.transaction(&[
+            statement(
+                "insert into users (id, name, role, pin_hash, created_at, updated_at) values ('u1', 'Ana', 'owner', 'hash', 0, 0)",
+                json!([]),
+            ),
+            product("p1", json!(500)),
+        ])
+        .await
+        .unwrap();
+
+        // La línea apunta a un producto que no existe: falla después del encabezado.
+        let error = db
+            .transaction(&sale_statements("s1", "no-existe"))
+            .await
+            .expect_err("la línea debía fallar");
+        assert!(error.contains("FOREIGN KEY"), "{error}");
+        for table in ["sales", "sale_lines", "sale_payments"] {
+            assert_eq!(count(&db, table).await, 0, "quedó {table} a medias");
+        }
+
+        db.transaction(&sale_statements("s1", "p1")).await.unwrap();
+        for table in ["sales", "sale_lines", "sale_payments"] {
+            assert_eq!(count(&db, table).await, 1);
+        }
+
+        for sql in [
+            "delete from sales",
+            "delete from sale_lines",
+            "delete from sale_payments",
+            "update sales set total_minor = 1",
+        ] {
+            let error = db
+                .transaction(&[statement(sql, json!([]))])
+                .await
+                .expect_err(sql);
+            assert!(error.contains("sale_is_permanent"), "{sql}: {error}");
+        }
+
+        let void = statement(
+            "update sales set voided_at = 2000, voided_by = 'u1', void_reason = 'Error', updated_at = 2000 where id = 's1'",
+            json!([]),
+        );
+        db.transaction(std::slice::from_ref(&void)).await.unwrap();
+        let error = db
+            .transaction(&[void])
+            .await
+            .expect_err("no se anula dos veces");
+        assert!(error.contains("sale_already_voided"), "{error}");
+        assert_eq!(count(&db, "sales").await, 1);
+        db.close().await;
+    });
+}
+
 #[test]
 fn a_transaction_returns_the_rows_of_each_statement() {
     block_on(async {
@@ -429,6 +505,7 @@ const CHECKSUMS: &[(i64, &str)] = &[
     (3, "C48D3310D0DFF286625CE4F0BF4DEA7EBC1BDB92A6C6F71C0F7EAAFDB4029E871B9FE95FF1B4ED3744BC51C898A19EDE"),
     (4, "A96B5E60A3F957C76B07999F593B81972EDF363512BB0F2F164BEEF4923E6426574FC7797C7331C307FE5DE0205BE26A"),
     (5, "024DA9F32C3651776E0219CC0B9C1F929C6AECF489D8AE2589A553A8CB60DFE807126D2A2306D7683BF1F46884E6CF38"),
+    (6, "5B05FA4ABD9A041A720E8F9FFB81F1F73B93C9D282E5F1642A39A29138CE846EEA975E1B1D57E10A50E5604C986738E2"),
 ];
 
 #[test]

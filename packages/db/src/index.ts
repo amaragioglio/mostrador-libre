@@ -38,5 +38,22 @@ export {
   type SkippedImport,
   updateProduct,
 } from "./products";
+export {
+  getSale,
+  listSalesByDay,
+  SaleAlreadyVoidedError,
+  type SaleInput,
+  SaleNotFoundError,
+  type SaleStockContext,
+  type SaleStockLine,
+  type SaleStockMovements,
+  type SaleVoid,
+  type SavedSale,
+  type SaveSaleOptions,
+  saveSale,
+  type VoidSaleInput,
+  type VoidSaleOptions,
+  voidSale,
+} from "./sales";
 export * as schema from "./schema";
 export { getSetting, setSetting } from "./settings";

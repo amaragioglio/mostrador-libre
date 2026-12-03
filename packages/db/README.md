@@ -10,6 +10,7 @@ Esquema, migraciones y funciones de acceso de la base local (SQLite, ADR 0001).
 | `drizzle/` | Migraciones SQL generadas desde el esquema. **No se editan a mano.** |
 | `src/client.ts` | `createDatabase(driver)`: conecta Drizzle con SQLite (comandos de Rust o `node:sqlite`). |
 | `src/products.ts`, `src/settings.ts` | Funciones de acceso tipadas. Validan con los esquemas Zod de `core`. |
+| `src/sales.ts` | Ventas: `saveSale`, `voidSale`, `getSale`, `listSalesByDay`. |
 | `src/id.ts` | `uuidv7()`: IDs de todas las tablas. |
 
 La app (`apps/app`) no abre la base: lo hace Rust (`apps/app/src-tauri/src/db.rs`,
@@ -39,6 +40,13 @@ abrir ni cerrar la transacción (`BEGIN`, `COMMIT`, `SAVEPOINT`...) ni salir del
 - Un código de barras pertenece a un solo producto **activo** (índice único parcial
   `products_active_barcode_unique`). Los desactivados no cuentan. `createProduct` y
   `updateProduct` lanzan `DuplicateBarcodeError` con el id del producto que ya lo tiene.
+- **Ventas** (`sales`, `sale_lines`, `sale_payments`): `saveSale` pasa el carrito y los
+  pagos por `closeSale` de `core` y guarda todo en un solo `db.batch`. Cada pago guarda
+  su moneda, su tasa y cuánto valió en la moneda de la venta. Una venta **no se borra
+  ni se cambia**: `voidSale` registra quién, cuándo y por qué. La migración 6 agrega
+  triggers que rechazan cualquier otro `UPDATE` o `DELETE` sobre esas tres tablas.
+- Los movimientos de stock de una venta llegan con #37: `SaleStockMovements` es la
+  interfaz, y sus sentencias van en el mismo `db.batch` que la venta.
 - Las monedas válidas en la base son las de `SUPPORTED_CURRENCIES` de `core` (CHECK).
   Si sumas una moneda a `core`, genera una migración: una prueba te lo recuerda.
 
@@ -53,8 +61,11 @@ abrir ni cerrar la transacción (`BEGIN`, `COMMIT`, `SAVEPOINT`...) ni salir del
    `__new_<tabla>`, copia las filas y la renombra. sqlx corre cada migración en una
    transacción, donde `PRAGMA foreign_keys` no tiene efecto. Cuando haya claves
    foráneas, revisa que el `DROP TABLE` no choque con ellas.
-6. Nunca edites una migración ya publicada: sqlx guarda su checksum y la app
+6. drizzle-kit no genera triggers. Si una migración los necesita, se agregan al final del
+   `.sql` generado **antes de publicarlo** (como en `0005_ventas.sql`).
+7. Nunca edites una migración ya publicada: sqlx guarda su checksum y la app
    no abriría en las PCs donde ya corrió. Para corregir, crea otra migración.
+8. Suma su checksum en `CHECKSUMS` de `apps/app/src-tauri/src/db/tests.rs`.
 
 ## Pruebas
 

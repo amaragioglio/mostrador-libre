@@ -65,7 +65,15 @@ describe("migraciones", () => {
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
       .all()
       .map((row) => row.name);
-    expect(tables).toEqual(["exchange_rates", "products", "settings", "users"]);
+    expect(tables).toEqual([
+      "exchange_rates",
+      "products",
+      "sale_lines",
+      "sale_payments",
+      "sales",
+      "settings",
+      "users",
+    ]);
   });
 
   it("products tiene las columnas del issue", () => {
@@ -86,7 +94,15 @@ describe("migraciones", () => {
     for (const migration of migrations()) {
       expect(migration.sql).not.toMatch(/\b(real|float|double|numeric|decimal)\b/i);
     }
-    for (const table of ["exchange_rates", "products", "settings", "users"]) {
+    for (const table of [
+      "exchange_rates",
+      "products",
+      "sale_lines",
+      "sale_payments",
+      "sales",
+      "settings",
+      "users",
+    ]) {
       for (const column of columns(t.sqlite, table)) {
         expect(["TEXT", "INTEGER"]).toContain(column.type);
       }

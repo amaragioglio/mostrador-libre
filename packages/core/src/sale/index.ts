@@ -26,3 +26,4 @@ export {
   rateLinks,
 } from "./payment";
 export { type Change, type CloseSaleOptions, closeSale, type Sale } from "./sale";
+export { VOID_REASON_MAX_LENGTH, voidReasonSchema } from "./void";
