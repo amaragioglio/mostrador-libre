@@ -79,6 +79,13 @@ jobs:
       - name: Compilar la app
         run: pnpm --filter @mostrador-libre/app tauri build -- --locked
 
+      # Pruebas de la parte nativa (hoy, la prueba de concepto del ADR 0007).
+      # Van después del build porque la app necesita la interfaz ya compilada
+      # en apps/app/dist. Este es el único workflow que ya tiene Rust instalado.
+      - name: Pruebas de Rust
+        working-directory: apps/app/src-tauri
+        run: cargo test --locked
+
       - name: Subir el instalador
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

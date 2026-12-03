@@ -19,3 +19,9 @@ tauri = { version = "2.12.7", features = [] }
 # Plugin oficial de SQL de Tauri, solo con SQLite. Misma versión menor que
 # `@tauri-apps/plugin-sql` en apps/app/package.json.
 tauri-plugin-sql = { version = "~2.6.0", features = ["sqlite"] }
+
+[dev-dependencies]
+# Solo para la prueba de concepto del ADR 0007 (src/transaction_poc.rs). Es la
+# misma versión y las mismas features que ya trae tauri-plugin-sql: no suma
+# crates nuevos al Cargo.lock.
+sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }

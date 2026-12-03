@@ -1,0 +1,261 @@
+//! Prueba de concepto del ADR 0007 (issues #25 y #30): cómo se guarda una venta
+//! entera. Solo se compila en las pruebas (`cargo test`); la app no la usa.
+//!
+//! Lo que demuestra:
+//! 1. Si Rust recibe la venta completa en **una sola llamada** y la escribe en
+//!    una transacción sobre **una sola conexión**, una falla en la 2.ª línea no
+//!    deja nada guardado (regla 8 de AGENTS.md).
+//! 2. Con un pool de varias conexiones (lo que hace hoy el plugin `sql`), un
+//!    `BEGIN` y un `ROLLBACK` enviados por separado no protegen nada: el
+//!    encabezado de la venta queda guardado aunque la venta falle.
+//! 3. Una conexión de solo lectura rechaza cualquier escritura, aunque el SQL
+//!    venga escrito a mano: así la interfaz puede leer sin poder escribir.
+//!
+//! Las tablas `sales` y `sale_lines` de aquí son de juguete: el esquema real de
+//! la venta llega con su propio issue.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
+use sqlx::{Connection, Executor};
+
+/// Un valor para un `?` del SQL. No hay variante decimal a propósito: dinero y
+/// cantidades son siempre enteros (reglas 1 y 2 de AGENTS.md).
+enum Param {
+    Integer(i64),
+    Text(&'static str),
+}
+
+/// Una sentencia SQL con sus valores, como la armaría Drizzle en la interfaz.
+struct Statement {
+    sql: &'static str,
+    params: Vec<Param>,
+}
+
+/// El corazón de la opción elegida: todas las sentencias en una transacción,
+/// en una sola conexión. Si una falla, se deshace todo y se devuelve el error.
+async fn run_transaction(pool: &SqlitePool, statements: &[Statement]) -> Result<(), sqlx::Error> {
+    // `begin` toma UNA conexión del pool y la retiene hasta commit o rollback:
+    // todas las sentencias de abajo van por esa misma conexión.
+    let mut tx = pool.begin().await?;
+    for statement in statements {
+        let mut query = sqlx::query(statement.sql);
+        for param in &statement.params {
+            query = match param {
+                Param::Integer(value) => query.bind(*value),
+                Param::Text(value) => query.bind(*value),
+            };
+        }
+        if let Err(error) = query.execute(&mut *tx).await {
+            tx.rollback().await?;
+            return Err(error);
+        }
+    }
+    tx.commit().await
+}
+
+const SCHEMA: &str = "
+    CREATE TABLE sales (
+        id TEXT PRIMARY KEY,
+        total_minor INTEGER NOT NULL CHECK (typeof(total_minor) = 'integer')
+    );
+    CREATE TABLE sale_lines (
+        id TEXT PRIMARY KEY,
+        sale_id TEXT NOT NULL REFERENCES sales (id),
+        product_name TEXT NOT NULL,
+        quantity_milli INTEGER NOT NULL
+            CHECK (typeof(quantity_milli) = 'integer' AND quantity_milli > 0),
+        subtotal_minor INTEGER NOT NULL CHECK (typeof(subtotal_minor) = 'integer')
+    );
+";
+
+const INSERT_SALE: &str = "INSERT INTO sales (id, total_minor) VALUES (?, ?)";
+const INSERT_LINE: &str = "INSERT INTO sale_lines (id, sale_id, product_name, quantity_milli, subtotal_minor) VALUES (?, ?, ?, ?, ?)";
+
+fn sale_header() -> Statement {
+    Statement {
+        sql: INSERT_SALE,
+        params: vec![Param::Text("sale-1"), Param::Integer(4_150)],
+    }
+}
+
+fn line(id: &'static str, product: &'static str, quantity_milli: i64, subtotal_minor: i64) -> Statement {
+    Statement {
+        sql: INSERT_LINE,
+        params: vec![
+            Param::Text(id),
+            Param::Text("sale-1"),
+            Param::Text(product),
+            Param::Integer(quantity_milli),
+            Param::Integer(subtotal_minor),
+        ],
+    }
+}
+
+/// Venta con 3 líneas. Si `break_second_line`, la 2.ª tiene cantidad 0, que el
+/// CHECK de la tabla rechaza: es la "falla en el medio".
+fn sale_with_three_lines(break_second_line: bool) -> Vec<Statement> {
+    let second_quantity = if break_second_line { 0 } else { 750 };
+    vec![
+        sale_header(),
+        line("line-1", "Pan", 1_000, 1_250),
+        line("line-2", "Queso", second_quantity, 2_400),
+        line("line-3", "Leche", 1_000, 500),
+    ]
+}
+
+/// Base temporal en un archivo: WAL y la conexión de solo lectura no existen
+/// en una base en memoria. Se borra al terminar la prueba.
+struct TempDatabase {
+    dir: PathBuf,
+    path: PathBuf,
+}
+
+impl TempDatabase {
+    fn new() -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "mostrador-libre-poc-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).expect("no se pudo crear la carpeta temporal");
+        let path = dir.join("poc.db");
+        Self { dir, path }
+    }
+
+    /// Como la app: WAL y claves foráneas activas.
+    fn options(&self) -> SqliteConnectOptions {
+        SqliteConnectOptions::new()
+            .filename(&self.path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .foreign_keys(true)
+    }
+
+    async fn pool(&self, max_connections: u32) -> SqlitePool {
+        SqlitePoolOptions::new()
+            .max_connections(max_connections)
+            .connect_with(self.options())
+            .await
+            .expect("no se pudo abrir la base temporal")
+    }
+}
+
+impl Drop for TempDatabase {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+async fn count(pool: &SqlitePool, table: &str) -> i64 {
+    sqlx::query_scalar(&format!("SELECT count(*) FROM {table}"))
+        .fetch_one(pool)
+        .await
+        .expect("no se pudo contar")
+}
+
+#[test]
+fn a_sale_that_fails_on_the_second_line_leaves_nothing_saved() {
+    tauri::async_runtime::block_on(async {
+        let db = TempDatabase::new();
+        let pool = db.pool(1).await;
+        pool.execute(SCHEMA).await.unwrap();
+
+        let result = run_transaction(&pool, &sale_with_three_lines(true)).await;
+
+        let error = result.expect_err("la 2.ª línea debía fallar");
+        assert!(
+            error.to_string().contains("CHECK constraint failed"),
+            "falló por otra razón: {error}"
+        );
+        assert_eq!(count(&pool, "sales").await, 0, "quedó el encabezado de la venta");
+        assert_eq!(count(&pool, "sale_lines").await, 0, "quedaron líneas sueltas");
+
+        // La conexión quedó limpia: la misma venta, ya corregida, se guarda entera.
+        run_transaction(&pool, &sale_with_three_lines(false)).await.unwrap();
+        assert_eq!(count(&pool, "sales").await, 1);
+        assert_eq!(count(&pool, "sale_lines").await, 3);
+        pool.close().await;
+    });
+}
+
+#[test]
+fn begin_and_rollback_sent_separately_over_a_pool_leave_partial_data() {
+    tauri::async_runtime::block_on(async {
+        let db = TempDatabase::new();
+        // El plugin `sql` abre su pool con el valor por defecto de sqlx: 10 conexiones.
+        let pool = db.pool(10).await;
+        pool.execute(SCHEMA).await.unwrap();
+
+        // Cada llamada desde la interfaz toma la conexión que esté libre. Aquí se
+        // fuerza el caso malo, que en la app puede pasar en cualquier momento.
+        let mut first = pool.acquire().await.unwrap();
+        let mut second = pool.acquire().await.unwrap();
+
+        first.execute("BEGIN").await.unwrap();
+        let header = sale_header();
+        sqlx::query(header.sql)
+            .bind("sale-1")
+            .bind(4_150_i64)
+            .execute(&mut *second)
+            .await
+            .unwrap();
+        let broken_line = sqlx::query(INSERT_LINE)
+            .bind("line-2")
+            .bind("sale-1")
+            .bind("Queso")
+            .bind(0_i64)
+            .bind(2_400_i64)
+            .execute(&mut *second)
+            .await;
+        assert!(broken_line.is_err());
+        first.execute("ROLLBACK").await.unwrap();
+        drop(first);
+        drop(second);
+
+        // El ROLLBACK deshizo una transacción vacía: el encabezado quedó guardado.
+        assert_eq!(count(&pool, "sales").await, 1);
+        assert_eq!(count(&pool, "sale_lines").await, 0);
+        pool.close().await;
+    });
+}
+
+#[test]
+fn a_read_only_connection_rejects_every_write() {
+    tauri::async_runtime::block_on(async {
+        let db = TempDatabase::new();
+        let writer = db.pool(1).await;
+        writer.execute(SCHEMA).await.unwrap();
+        run_transaction(&writer, &sale_with_three_lines(false)).await.unwrap();
+
+        let mut reader = sqlx::SqliteConnection::connect_with(&db.options().read_only(true))
+            .await
+            .unwrap();
+
+        let total: i64 = sqlx::query_scalar("SELECT total_minor FROM sales WHERE id = 'sale-1'")
+            .fetch_one(&mut reader)
+            .await
+            .unwrap();
+        assert_eq!(total, 4_150);
+
+        for write in [
+            "INSERT INTO sales (id, total_minor) VALUES ('sale-2', 100)",
+            "UPDATE sales SET total_minor = 0",
+            "DELETE FROM sale_lines",
+            "DROP TABLE sale_lines",
+        ] {
+            let error = reader
+                .execute(write)
+                .await
+                .expect_err(&format!("la conexión de lectura aceptó: {write}"));
+            assert!(error.to_string().contains("readonly"), "{write}: {error}");
+        }
+
+        assert_eq!(count(&writer, "sales").await, 1);
+        assert_eq!(count(&writer, "sale_lines").await, 3);
+        reader.close().await.unwrap();
+        writer.close().await;
+    });
+}
