@@ -25,7 +25,7 @@
 //! de validar con Zod en `core`.
 
 use std::borrow::Cow;
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -71,9 +71,9 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 /// son los mismos que registraba el plugin `sql` (`0000` → 1, `0001` → 2, …),
 /// así sqlx reconoce las ya aplicadas en las bases que ya existen. Las pruebas
 /// fijan sus checksums.
-type MigrationSpec = (i64, &'static str, &'static str);
+pub(crate) type MigrationSpec = (i64, &'static str, &'static str);
 
-const MIGRATIONS: &[MigrationSpec] = &[
+pub(crate) const MIGRATIONS: &[MigrationSpec] = &[
     (
         1,
         "esquema_base",
@@ -103,28 +103,24 @@ const MIGRATIONS: &[MigrationSpec] = &[
 
 struct MigrationList(&'static [MigrationSpec]);
 
+fn migration(&(version, description, sql): &MigrationSpec) -> Migration {
+    // `ReversibleUp` y con transacción: igual que el plugin `sql`.
+    Migration::new(
+        version,
+        Cow::Borrowed(description),
+        MigrationType::ReversibleUp,
+        Cow::Borrowed(sql),
+        false,
+    )
+}
+
 type MigrationsFuture = std::pin::Pin<
     Box<dyn std::future::Future<Output = Result<Vec<Migration>, sqlx::error::BoxDynError>> + Send>,
 >;
 
 impl MigrationSource<'static> for MigrationList {
     fn resolve(self) -> MigrationsFuture {
-        Box::pin(async move {
-            Ok(self
-                .0
-                .iter()
-                .map(|&(version, description, sql)| {
-                    // `ReversibleUp` y con transacción: igual que el plugin `sql`.
-                    Migration::new(
-                        version,
-                        Cow::Borrowed(description),
-                        MigrationType::ReversibleUp,
-                        Cow::Borrowed(sql),
-                        false,
-                    )
-                })
-                .collect())
-        })
+        Box::pin(async move { Ok(self.0.iter().map(migration).collect()) })
     }
 }
 
@@ -369,6 +365,9 @@ pub struct Database {
     /// vez que abre una nueva (por ejemplo, después de cerrar una cancelada),
     /// le instala una bandera nueva, apagada, y la deja aquí.
     writer_flag: Arc<Mutex<&'static AtomicBool>>,
+    /// Las migraciones con las que se abrió: las mismas se aplican a un
+    /// respaldo viejo al restaurarlo.
+    migrations: &'static [MigrationSpec],
 }
 
 impl Database {
@@ -379,7 +378,10 @@ impl Database {
         Self::open_with(path, MIGRATIONS).await
     }
 
-    async fn open_with(path: &Path, migrations: &'static [MigrationSpec]) -> Result<Self, String> {
+    pub(crate) async fn open_with(
+        path: &Path,
+        migrations: &'static [MigrationSpec],
+    ) -> Result<Self, String> {
         let options = SqliteConnectOptions::new()
             .filename(path)
             .create_if_missing(true)
@@ -433,6 +435,7 @@ impl Database {
             writer,
             readers,
             writer_flag,
+            migrations,
         };
         database.verify_settings().await?;
         Ok(database)
@@ -501,10 +504,145 @@ impl Database {
         *self.writer_flag.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Versión y checksum de cada migración de la app, en orden. Sirve para
+    /// reconocer un respaldo de esta app (ver `backup::validate`).
+    pub(crate) fn migration_checksums(&self) -> Vec<(i64, Vec<u8>)> {
+        self.migrations
+            .iter()
+            .map(|spec| (spec.0, migration(spec).checksum.into_owned()))
+            .collect()
+    }
+
+    /// La fecha y hora del equipo con un formato de `strftime` de SQLite.
+    pub(crate) async fn local_time(&self, format: &str) -> Result<String, String> {
+        sqlx::query_scalar("select strftime(?, 'now', 'localtime')")
+            .bind(format)
+            .fetch_one(&self.readers)
+            .await
+            .map_err(sql_error)
+    }
+
+    /// Copia consistente de la base en `target` (que no debe existir), con
+    /// `VACUUM INTO` en la conexión de escritura. Mientras copia, ninguna
+    /// transacción puede entrar a medias: la conexión es una sola y la tiene
+    /// esta copia. Las lecturas siguen.
+    ///
+    /// La bandera del autorizador está apagada: el SQL es nuestro y el
+    /// archivo lo elige Rust. La interfaz no puede llegar aquí.
+    pub(crate) async fn copy_to(&self, target: &Path) -> Result<(), String> {
+        let target = target
+            .to_str()
+            .ok_or_else(|| format!("Ruta de respaldo no válida: {}", target.display()))?;
+        let mut lease = Lease(Some(self.writer.acquire().await.map_err(sql_error)?));
+        let conn = lease.0.as_mut().expect("recién tomada");
+        sqlx::query("VACUUM INTO ?")
+            .bind(target)
+            .persistent(false)
+            .execute(&mut **conn)
+            .await
+            .map_err(|e| format!("No se pudo copiar la base: {e}"))?;
+        drop(lease.0.take());
+        Ok(())
+    }
+
+    /// Reemplaza el contenido de la base por el de `source` (un respaldo ya
+    /// validado) y le aplica las migraciones que le falten.
+    ///
+    /// Usa la API de backup de SQLite (`sqlite3_backup_*`) **hacia** la
+    /// conexión de escritura: copia todas las páginas en una sola transacción
+    /// de escritura, así que o queda el respaldo entero o queda la base como
+    /// estaba. El archivo sigue en WAL y las conexiones de lectura siguen
+    /// abiertas: su próxima consulta ya ve lo restaurado.
+    pub(crate) async fn restore_from(&self, source: &Path) -> Result<(), String> {
+        let mut lease = Lease(Some(self.writer.acquire().await.map_err(sql_error)?));
+        let conn = lease.0.as_mut().expect("recién tomada");
+
+        copy_pages(source, conn).await?;
+
+        // Un respaldo de una versión anterior de la app queda al día, en la
+        // misma conexión: ninguna transacción de la interfaz entra antes.
+        Migrator::new(MigrationList(self.migrations))
+            .await
+            .map_err(|e| format!("No se pudieron leer las migraciones: {e}"))?
+            .run(&mut **conn)
+            .await
+            .map_err(|e| format!("No se pudo poner al día el respaldo restaurado: {e}"))?;
+        drop(lease.0.take());
+        Ok(())
+    }
+
     /// Cierra las conexiones (al salir de la app): SQLite vuelca el WAL al archivo.
     pub async fn close(&self) {
         self.readers.close().await;
         self.writer.close().await;
+    }
+}
+
+/// Copia todas las páginas del archivo `source` a la conexión `to`, con la
+/// API de backup de SQLite.
+async fn copy_pages(source: &Path, to: &mut SqliteConnection) -> Result<(), String> {
+    let path = source
+        .to_str()
+        .and_then(|path| CString::new(path).ok())
+        .ok_or_else(|| format!("Ruta de respaldo no válida: {}", source.display()))?;
+    let mut handle = to.lock_handle().await.map_err(sql_error)?;
+    // Desde aquí no hay más `await`: todo lo que sigue es una llamada directa a
+    // SQLite con la conexión de escritura bloqueada para nosotros.
+    let destination = handle.as_raw_handle().as_ptr();
+    // SAFETY: `destination` es la conexión viva que tenemos bloqueada; `from`
+    // la abrimos y la cerramos aquí, y el objeto de backup se libera con
+    // `finish` antes de cerrarla.
+    unsafe {
+        let mut from: *mut ffi::sqlite3 = std::ptr::null_mut();
+        let opened = ffi::sqlite3_open_v2(
+            path.as_ptr(),
+            &mut from,
+            ffi::SQLITE_OPEN_READONLY,
+            std::ptr::null(),
+        );
+        if opened != ffi::SQLITE_OK {
+            let message = if from.is_null() {
+                CStr::from_ptr(ffi::sqlite3_errstr(opened))
+            } else {
+                CStr::from_ptr(ffi::sqlite3_errmsg(from))
+            }
+            .to_string_lossy()
+            .into_owned();
+            ffi::sqlite3_close(from);
+            return Err(format!("No se pudo abrir el respaldo: {message}"));
+        }
+
+        let result = {
+            let backup =
+                ffi::sqlite3_backup_init(destination, c"main".as_ptr(), from, c"main".as_ptr());
+            if backup.is_null() {
+                let message = CStr::from_ptr(ffi::sqlite3_errmsg(destination));
+                Err(format!(
+                    "No se pudo empezar a restaurar: {}",
+                    message.to_string_lossy()
+                ))
+            } else {
+                // -1: todas las páginas de una vez, en una sola transacción.
+                let step = ffi::sqlite3_backup_step(backup, -1);
+                let finish = ffi::sqlite3_backup_finish(backup);
+                if step == ffi::SQLITE_DONE && finish == ffi::SQLITE_OK {
+                    Ok(())
+                } else {
+                    let code = if step == ffi::SQLITE_DONE {
+                        finish
+                    } else {
+                        step
+                    };
+                    let message = CStr::from_ptr(ffi::sqlite3_errstr(code));
+                    Err(format!(
+                        "No se pudo restaurar: {}",
+                        message.to_string_lossy()
+                    ))
+                }
+            }
+        };
+        ffi::sqlite3_close(from);
+        result
     }
 }
 

@@ -1,5 +1,6 @@
 use tauri::Manager;
 
+mod backup;
 mod db;
 #[cfg(test)]
 mod transaction_poc;
@@ -21,9 +22,26 @@ pub fn run() {
             };
             // Si falla, la app igual arranca: la interfaz muestra el error.
             app.manage::<db::DatabaseState>(state);
+
+            // Respaldos: carpeta fija dentro de los datos de la app. La
+            // interfaz nunca manda una ruta, solo el nombre de un respaldo.
+            let backups = app
+                .path()
+                .app_data_dir()
+                .map(|dir| backup::Backups::new(dir.join(backup::BACKUP_DIR)))
+                .map_err(|error| format!("No se encontró la carpeta de respaldos: {error}"));
+            app.manage::<backup::BackupState>(backups);
+            backup::start_automatic(app.handle().clone());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![db::db_select, db::db_transaction])
+        .invoke_handler(tauri::generate_handler![
+            db::db_select,
+            db::db_transaction,
+            backup::backup_list,
+            backup::backup_create,
+            backup::backup_restore_check,
+            backup::backup_restore,
+        ])
         .build(tauri::generate_context!())
         .expect("no se pudo iniciar Mostrador Libre")
         .run(|app, event| {

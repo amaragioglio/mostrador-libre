@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Ventana principal. Solo lee la base local y escribe en ella de a una transacción entera (ADR 0007). Cada permiso nuevo se agrega con su issue.",
+  "description": "Ventana principal. Lee la base local, escribe en ella de a una transacción entera (ADR 0007) y maneja los respaldos de su carpeta fija (#6). Cada permiso nuevo se agrega con su issue.",
   "windows": ["main"],
-  "permissions": ["allow-db-select", "allow-db-transaction"]
+  "permissions": ["allow-db-select", "allow-db-transaction", "allow-backups"]
 }
