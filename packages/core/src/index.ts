@@ -4,4 +4,7 @@ export const CORE_PACKAGE_NAME = "@mostrador-libre/core";
 export * from "./catalog/import";
 export * from "./catalog/product";
 export * from "./money/index";
+export * from "./sale/index";
 export * from "./settings/setting";
+export * from "./users/pin";
+export * from "./users/user";

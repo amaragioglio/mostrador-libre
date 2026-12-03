@@ -1,5 +1,10 @@
-import { formatMoney, type Product } from "@mostrador-libre/core";
-import { type Database, listActiveProducts } from "@mostrador-libre/db";
+import { canPerform, formatMoney, type Product } from "@mostrador-libre/core";
+import {
+  type Authentication,
+  type Database,
+  listActiveProducts,
+  type UserSession,
+} from "@mostrador-libre/db";
 import { Alert, Button, Field, ProductCard } from "@mostrador-libre/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { messages } from "@/i18n";
@@ -7,8 +12,17 @@ import { CatalogImport } from "./CatalogImport";
 import { ProductEditor } from "./ProductEditor";
 import { catalogLocale, filterProducts } from "./product-form";
 
-export function Catalog({ database }: { database: Database }) {
+export function Catalog({
+  database,
+  authentication,
+  session,
+}: {
+  database: Database;
+  authentication: Authentication;
+  session: UserSession;
+}) {
   const t = messages.catalog;
+  const canManage = canPerform(session.user, "product.manage");
   const [products, setProducts] = useState<Product[]>();
   const [error, setError] = useState(false);
   const latest = useRef(0);
@@ -42,7 +56,9 @@ export function Catalog({ database }: { database: Database }) {
     <div data-testid="catalog">
       <div className="showcase-intro">
         <h1>{t.title}</h1>
-        <p className="showcase-description">{t.description}</p>
+        <p className="showcase-description">
+          {canManage ? t.description : messages.users.readOnlyCatalog}
+        </p>
       </div>
       {feedback && <Alert tone="success" title={feedback} className="mb-6" />}
       <div className="showcase-grid">
@@ -55,25 +71,29 @@ export function Catalog({ database }: { database: Database }) {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
-          <Button
-            disabled={!products || editor !== null || importer}
-            onClick={() => {
-              setFeedback(undefined);
-              setEditor({});
-            }}
-          >
-            {t.create}
-          </Button>
-          <Button
-            variant="outline"
-            disabled={!products || editor !== null || importer}
-            onClick={() => {
-              setFeedback(undefined);
-              setImporter(true);
-            }}
-          >
-            {messages.catalogImport.open}
-          </Button>
+          {canManage && (
+            <>
+              <Button
+                disabled={!products || editor !== null || importer}
+                onClick={() => {
+                  setFeedback(undefined);
+                  setEditor({});
+                }}
+              >
+                {t.create}
+              </Button>
+              <Button
+                variant="outline"
+                disabled={!products || editor !== null || importer}
+                onClick={() => {
+                  setFeedback(undefined);
+                  setImporter(true);
+                }}
+              >
+                {messages.catalogImport.open}
+              </Button>
+            </>
+          )}
           {error ? (
             <>
               <Alert tone="danger" title={t.errors.load} />
@@ -84,7 +104,13 @@ export function Catalog({ database }: { database: Database }) {
           ) : !products ? (
             <p role="status">{t.loading}</p>
           ) : visible.length === 0 ? (
-            <p role="status">{products.length === 0 ? t.empty : t.noResults}</p>
+            <p role="status">
+              {products.length === 0
+                ? canManage
+                  ? t.empty
+                  : messages.users.emptyCatalog
+                : t.noResults}
+            </p>
           ) : (
             <div className="showcase-product-grid">
               {visible.map((product) => (
@@ -94,6 +120,7 @@ export function Catalog({ database }: { database: Database }) {
                   code={product.barcode ?? ""}
                   price={`${formatMoney(product.price, catalogLocale)} · ${product.price.currency}`}
                   unit={t.units[product.saleUnit]}
+                  readOnly={!canManage}
                   disabled={editor !== null || importer}
                   onClick={() => {
                     setFeedback(undefined);
@@ -104,9 +131,12 @@ export function Catalog({ database }: { database: Database }) {
             </div>
           )}
         </section>
-        {editor && (
+        {editor && canManage && (
           <ProductEditor
             database={database}
+            authorize={() =>
+              authentication.authorize(session, "product.manage").then(() => undefined)
+            }
             product={editor.product}
             onCancel={() => setEditor(null)}
             onDone={(product, message) => {
@@ -122,7 +152,7 @@ export function Catalog({ database }: { database: Database }) {
             }}
           />
         )}
-        {importer && (
+        {importer && canManage && (
           <CatalogImport
             database={database}
             onCancel={() => setImporter(false)}

@@ -1,12 +1,17 @@
-import type { Database } from "@mostrador-libre/db";
+import { canPerform } from "@mostrador-libre/core";
+import { createAuthentication, type Database, type UserSession } from "@mostrador-libre/db";
 import { Button } from "@mostrador-libre/ui";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { messages } from "@/i18n";
 import { Catalog } from "./catalog/Catalog";
 import { ExchangeRatePanel } from "./exchange-rate/ExchangeRatePanel";
+import { UserAccess, UserManagement } from "./users/UserAccess";
 
 export function App({ database }: { database: Database }) {
   const t = messages.showcase;
+  const authentication = useMemo(() => createAuthentication(database), [database]);
+  const [session, setSession] = useState<UserSession>();
+  const [showUsers, setShowUsers] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">(() =>
     typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches
       ? "dark"
@@ -33,8 +38,44 @@ export function App({ database }: { database: Database }) {
         </Button>
       </header>
       <main className="showcase-main">
-        <ExchangeRatePanel database={database} />
-        <Catalog database={database} />
+        {session ? (
+          <>
+            <div className="showcase-button-row mb-6">
+              <p>
+                {session.user.name} · {messages.users.roles[session.user.role]}
+              </p>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  authentication.signOut();
+                  setSession(undefined);
+                  setShowUsers(false);
+                }}
+              >
+                {messages.users.switchUser}
+              </Button>
+              {canPerform(session.user, "user.manage") && (
+                <Button
+                  variant="outline"
+                  aria-pressed={showUsers}
+                  onClick={() => setShowUsers(!showUsers)}
+                >
+                  {showUsers ? messages.catalog.title : messages.users.manage}
+                </Button>
+              )}
+            </div>
+            {showUsers && canPerform(session.user, "user.manage") ? (
+              <UserManagement authentication={authentication} session={session} />
+            ) : (
+              <>
+                <ExchangeRatePanel database={database} />
+                <Catalog database={database} authentication={authentication} session={session} />
+              </>
+            )}
+          </>
+        ) : (
+          <UserAccess authentication={authentication} onSignIn={setSession} />
+        )}
       </main>
       <footer className="showcase-footer">
         <p>{t.footer}</p>

@@ -39,4 +39,13 @@ describe("adaptador del formulario de tasa del día", () => {
     expect(isToday(todayIsoDate())).toBe(true);
     expect(isToday("2000-01-01")).toBe(false);
   });
+
+  it("usa el día calendario local, no el de UTC", () => {
+    // 20:30 y 23:59 del 2/12 local siguen siendo el día 2, aunque en UTC ya sea el 3.
+    expect(todayIsoDate(new Date(2026, 11, 2, 20, 30))).toBe("2026-12-02");
+    expect(todayIsoDate(new Date(2026, 11, 2, 23, 59))).toBe("2026-12-02");
+    expect(todayIsoDate(new Date(2026, 11, 3, 0, 0))).toBe("2026-12-03");
+    expect(isToday("2026-12-02", new Date(2026, 11, 2, 23, 59))).toBe(true);
+    expect(isToday("2026-12-03", new Date(2026, 11, 2, 23, 59))).toBe(false);
+  });
 });

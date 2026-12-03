@@ -18,13 +18,16 @@ export interface ExchangeRateFormValues {
 
 export type ExchangeRateFormErrors = Partial<Record<keyof ExchangeRateFormValues, string>>;
 
-/** Día de hoy en UTC (`YYYY-MM-DD`), la vigencia de la tasa que se carga a mano. */
-export function todayIsoDate(): string {
-  return new Date().toISOString().slice(0, 10);
+/** Día de hoy en el calendario local (`YYYY-MM-DD`), no en UTC. */
+export function todayIsoDate(now: Date = new Date()): string {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }
 
-export function isToday(effectiveAt: string): boolean {
-  return effectiveAt.slice(0, 10) === todayIsoDate();
+export function isToday(effectiveAt: string, now: Date = new Date()): boolean {
+  return effectiveAt.slice(0, 10) === todayIsoDate(now);
 }
 
 /**

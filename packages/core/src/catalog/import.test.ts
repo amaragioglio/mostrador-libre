@@ -103,6 +103,10 @@ describe("parseCatalogImport", () => {
       (row.errors ?? []).map((error) => error.column).sort();
     expect(columns(first)).toEqual(["currency", "name", "saleUnit"].sort());
     expect(columns(second)).toEqual(["name", "price"].sort());
+    expect(first.errors?.map((error) => error.code).sort()).toEqual(
+      ["invalid_currency", "invalid_unit", "missing_name"].sort(),
+    );
+    expect(second.errors?.map((error) => error.code)).toEqual(["missing_name", "invalid_price"]);
   });
 
   it("marca el código de barras repetido dentro del archivo", () => {
@@ -116,7 +120,7 @@ describe("parseCatalogImport", () => {
     if (!result.ok) return;
     expect(result.rows[0]?.data?.barcode).toBe("001");
     expect(result.rows[1]?.errors).toEqual([
-      { column: "barcode", message: expect.stringContaining("fila 2") },
+      { column: "barcode", code: "duplicate_in_file", detail: "2" },
     ]);
     expect(result.rows[1]?.data).toBeUndefined();
   });

@@ -1,12 +1,14 @@
 import {
   type CatalogImportResult,
   catalogTemplateCsv,
+  type ImportFieldError,
   parseCatalogImport,
 } from "@mostrador-libre/core";
 import { type Database, importProducts } from "@mostrador-libre/db";
 import { Alert, Button } from "@mostrador-libre/ui";
 import { type ChangeEvent, useRef, useState } from "react";
 import { messages } from "@/i18n";
+import { decodeCsv } from "./catalog-file";
 import { catalogLocale } from "./product-form";
 
 interface CatalogImportProps {
@@ -37,7 +39,7 @@ export function CatalogImport({ database, onDone, onCancel }: CatalogImportProps
     const file = event.target.files?.[0];
     if (!file) return;
     try {
-      const text = await file.text();
+      const text = decodeCsv(await file.arrayBuffer());
       setResult(parseCatalogImport(text, catalogLocale));
       setFileError(undefined);
       setImportError(undefined);
@@ -65,6 +67,11 @@ export function CatalogImport({ database, onDone, onCancel }: CatalogImportProps
       setPending(false);
     }
   }
+
+  const rowErrorText = (error: ImportFieldError): string => {
+    const template = t.rowErrors[error.code];
+    return error.detail === undefined ? template : template.replace("{firstRow}", error.detail);
+  };
 
   const validCount = result?.ok ? result.rows.filter((row) => row.data).length : 0;
   const invalidCount = result?.ok ? result.rows.length - validCount : 0;
@@ -109,7 +116,7 @@ export function CatalogImport({ database, onDone, onCancel }: CatalogImportProps
                   <li key={row.row}>
                     {t.row} {row.row}:{" "}
                     {row.errors
-                      ?.map((error) => `${t.columns[error.column]}: ${error.message}`)
+                      ?.map((error) => `${t.columns[error.column]}: ${rowErrorText(error)}`)
                       .join(" · ")}
                   </li>
                 ),

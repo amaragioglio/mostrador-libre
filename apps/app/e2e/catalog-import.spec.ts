@@ -7,7 +7,7 @@ const csv = [
   "nombre;codigo_de_barras;unidad_de_venta;precio;moneda",
   "Arroz;001;unit;12,50;USD",
   "Tomate;;kg;399,00;ARS",
-  "Malo;001;caja;abc;XXX",
+  "Precio malo;002;unit;abc;USD",
 ].join("\r\n");
 
 test("importa las filas válidas y muestra la vista previa con los errores", async ({
@@ -22,8 +22,7 @@ test("importa las filas válidas y muestra la vista previa con los errores", asy
 
   await expect(page.getByTestId("catalog")).toContainText("2 filas válidas");
   await expect(page.getByTestId("catalog")).toContainText("1 con errores");
-  await expect(page.getByTestId("catalog")).toContainText("Fila 4");
-  await expect(page.getByTestId("catalog")).toContainText("moneda no válida");
+  await expect(page.getByTestId("catalog")).toContainText(t.rowErrors.invalid_price);
 
   await page.getByRole("button", { name: t.import, exact: true }).click();
 

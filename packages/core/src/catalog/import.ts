@@ -23,9 +23,18 @@ export const IMPORT_COLUMN_HEADERS: readonly (readonly [ImportColumn, string])[]
 
 const HEADER_BY_TEXT = new Map(IMPORT_COLUMN_HEADERS.map(([key, header]) => [header, key]));
 
+export type ImportErrorCode =
+  | "missing_name"
+  | "invalid_currency"
+  | "invalid_unit"
+  | "invalid_price"
+  | "duplicate_in_file";
+
 export interface ImportFieldError {
   column: ImportColumn;
-  message: string;
+  code: ImportErrorCode;
+  /** Dato extra para el mensaje (p. ej. la fila del duplicado). */
+  detail?: string;
 }
 
 export interface ImportRow {
@@ -88,10 +97,6 @@ export function parseCsv(text: string, delimiter: string): string[][] {
   return rows;
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : "valor inválido";
-}
-
 function validateRow(
   values: Partial<Record<ImportColumn, string>>,
   locale: string,
@@ -100,22 +105,20 @@ function validateRow(
   const name = (values.name ?? "").trim();
   const barcode = (values.barcode ?? "").trim() || null;
 
+  if (name === "") errors.push({ column: "name", code: "missing_name" });
+
   const currency = currencyCodeSchema.safeParse((values.currency ?? "").trim());
-  if (!currency.success) errors.push({ column: "currency", message: "moneda no válida" });
+  if (!currency.success) errors.push({ column: "currency", code: "invalid_currency" });
 
   const saleUnit = quantityUnitSchema.safeParse((values.saleUnit ?? "").trim());
-  if (!saleUnit.success) {
-    errors.push({ column: "saleUnit", message: "unidad no válida (usa unit, kg o l)" });
-  }
+  if (!saleUnit.success) errors.push({ column: "saleUnit", code: "invalid_unit" });
 
   let price: Money | undefined;
   if (currency.success) {
     const parsed = moneyInputSchema(currency.data, locale).safeParse(values.price ?? "");
     if (parsed.success) price = parsed.data;
-    else errors.push({ column: "price", message: messageOf(parsed.error) });
+    else errors.push({ column: "price", code: "invalid_price" });
   }
-
-  if (name === "") errors.push({ column: "name", message: "falta el nombre del producto" });
 
   let saleUnitValue: QuantityUnit | undefined;
   if (saleUnit.success) saleUnitValue = saleUnit.data;
@@ -126,9 +129,8 @@ function validateRow(
   if (!product.success) {
     for (const issue of product.error.issues) {
       const field = issue.path[0];
-      if (field === "name") errors.push({ column: "name", message: issue.message });
-      else if (field === "barcode") errors.push({ column: "barcode", message: issue.message });
-      else if (field === "price") errors.push({ column: "price", message: issue.message });
+      if (field === "name") errors.push({ column: "name", code: "missing_name" });
+      else if (field === "price") errors.push({ column: "price", code: "invalid_price" });
     }
     return { errors };
   }
@@ -183,7 +185,7 @@ export function parseCatalogImport(csv: string, locale: string): CatalogImportRe
       if (first !== undefined) {
         rows.push({
           row,
-          errors: [{ column: "barcode", message: `ya está en la fila ${first}` }],
+          errors: [{ column: "barcode", code: "duplicate_in_file", detail: String(first) }],
         });
         continue;
       }

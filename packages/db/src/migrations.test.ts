@@ -47,7 +47,7 @@ function insertExchangeRate(sqlite: DatabaseSync, overrides: Record<string, stri
     from: "'USD'",
     to: "'VES'",
     rate: "'36.5'",
-    effective_at: String(NOW),
+    effective_at: "'2026-12-01'",
     created_at: String(NOW),
     updated_at: String(NOW),
     ...overrides,
@@ -59,13 +59,13 @@ function insertExchangeRate(sqlite: DatabaseSync, overrides: Record<string, stri
 }
 
 describe("migraciones", () => {
-  it("la primera migración crea settings y products", () => {
+  it("aplica el esquema base y las migraciones posteriores", () => {
     expect(migrations()[0]).toMatchObject({ version: 1, tag: "0000_esquema_base" });
     const tables = t.sqlite
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
       .all()
       .map((row) => row.name);
-    expect(tables).toEqual(["exchange_rates", "products", "settings"]);
+    expect(tables).toEqual(["exchange_rates", "products", "settings", "users"]);
   });
 
   it("products tiene las columnas del issue", () => {
@@ -86,7 +86,7 @@ describe("migraciones", () => {
     for (const migration of migrations()) {
       expect(migration.sql).not.toMatch(/\b(real|float|double|numeric|decimal)\b/i);
     }
-    for (const table of ["exchange_rates", "products", "settings"]) {
+    for (const table of ["exchange_rates", "products", "settings", "users"]) {
       for (const column of columns(t.sqlite, table)) {
         expect(["TEXT", "INTEGER"]).toContain(column.type);
       }
@@ -162,14 +162,14 @@ describe("migraciones", () => {
     });
   });
 
-  describe("tasa del día (migración 0003)", () => {
+  describe("tasa del día (migración 0004)", () => {
     it("exchange_rates tiene las columnas del issue", () => {
       expect(columns(t.sqlite, "exchange_rates")).toEqual([
         expect.objectContaining({ name: "id", type: "TEXT" }),
         expect.objectContaining({ name: "from", type: "TEXT" }),
         expect.objectContaining({ name: "to", type: "TEXT" }),
         expect.objectContaining({ name: "rate", type: "TEXT" }),
-        expect.objectContaining({ name: "effective_at", type: "INTEGER" }),
+        expect.objectContaining({ name: "effective_at", type: "TEXT" }),
         expect.objectContaining({ name: "created_by", type: "TEXT" }),
         expect.objectContaining({ name: "created_at", type: "INTEGER" }),
         expect.objectContaining({ name: "updated_at", type: "INTEGER" }),
@@ -177,7 +177,18 @@ describe("migraciones", () => {
     });
 
     it("la tasa tiene que ser texto decimal, nunca un float ni otro formato", () => {
-      for (const rate of ["'36,5'", "'abc'", "'-1'", "'1e5'", "'.5'", "'36.'", "''"]) {
+      for (const rate of [
+        "'36,5'",
+        "'abc'",
+        "'-1'",
+        "'1e5'",
+        "'.5'",
+        "'36.'",
+        "''",
+        "'1.2.3'",
+        "'0'",
+        "'0.0'",
+      ]) {
         expect(() => insertExchangeRate(t.sqlite, { rate })).toThrow(/CHECK/);
       }
       insertExchangeRate(t.sqlite, { rate: "'36.5'" });
@@ -204,19 +215,24 @@ describe("migraciones", () => {
       }
     });
 
-    it("rechaza una vigencia que no es entero", () => {
-      expect(() => insertExchangeRate(t.sqlite, { effective_at: "'2026-12-01'" })).toThrow(/CHECK/);
+    it("rechaza una vigencia que no es una fecha YYYY-MM-DD", () => {
+      for (const date of ["'2026-12-1'", "'2026/12/01'", "'20261201'", "''"]) {
+        expect(() => insertExchangeRate(t.sqlite, { effective_at: date })).toThrow(/CHECK/);
+      }
+      insertExchangeRate(t.sqlite, { effective_at: "'2026-12-01'" });
+      expect(
+        t.sqlite.prepare("SELECT typeof(effective_at) AS type FROM exchange_rates").get(),
+      ).toEqual({ type: "text" });
     });
 
     it("la migración aplica sobre una base con datos de las versiones anteriores", () => {
       const sqlite = new DatabaseSync(":memory:");
       try {
-        const [first, second, third, fourth] = migrations();
-        sqlite.exec(first?.sql ?? "");
-        sqlite.exec(second?.sql ?? "");
-        sqlite.exec(third?.sql ?? "");
+        const all = migrations();
+        const last = all[all.length - 1];
+        for (const migration of all.slice(0, -1)) sqlite.exec(migration.sql);
         insertProduct(sqlite, { barcode: "'7790070012345'" });
-        sqlite.exec(fourth?.sql ?? "");
+        sqlite.exec(last?.sql ?? "");
         expect(
           sqlite
             .prepare(

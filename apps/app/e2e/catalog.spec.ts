@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { messages } from "../src/i18n";
 import { expect, test } from "./fixtures";
+import { setupOwner, signInOwner } from "./user-helpers";
 
 const t = messages.catalog;
 const captures = join(import.meta.dirname, "../../../docs/capturas/issue-42");
@@ -29,6 +30,7 @@ test("alta, búsqueda, edición y desactivación persisten sin borrar", async ({
   storage,
 }, info) => {
   await page.goto("/");
+  await setupOwner(page);
   await expect(page.getByTestId("catalog").getByRole("status")).toContainText(t.empty);
   await create(page, "Arroz", "unit", "ARS", "00123");
   await create(page, "Tomate", "kg", "USD");
@@ -46,6 +48,7 @@ test("alta, búsqueda, edición y desactivación persisten sin borrar", async ({
   await page.getByRole("button", { name: t.save, exact: true }).click();
   await expect(page.getByTestId("catalog").getByRole("status")).toContainText(t.updated);
   await page.reload();
+  await signInOwner(page);
   await page.getByRole("button", { name: /Arroz integral.*ARS/ }).click();
   await expect(page.getByLabel(t.price, { exact: true })).toHaveValue("1.234,50");
   await page.getByRole("button", { name: t.deactivate, exact: true }).click();
@@ -58,6 +61,7 @@ test("alta, búsqueda, edición y desactivación persisten sin borrar", async ({
     page.getByTestId("catalog").getByRole("status").filter({ hasText: t.deactivated }),
   ).toBeVisible();
   await page.reload();
+  await signInOwner(page);
   await expect(page.getByRole("button", { name: /Arroz integral.*ARS/ })).toHaveCount(0);
   expect(
     storage.sqlite
@@ -73,6 +77,7 @@ test("validación y código repetido mantienen el formulario para corregir", asy
   storage,
 }, info) => {
   await page.goto("/");
+  await setupOwner(page);
   await create(page, "Arroz", "unit", "ARS", "00123");
   await page.getByRole("button", { name: t.create, exact: true }).click();
   await page.getByRole("button", { name: t.save, exact: true }).click();
@@ -120,6 +125,7 @@ test("reintenta carga y escrituras fallidas, sin perder datos ni duplicar al pul
 }) => {
   storage.failNext = "read";
   await page.goto("/");
+  await setupOwner(page);
   await expect(page.getByTestId("catalog").getByRole("alert")).toContainText(t.errors.load);
   storage.failNext = undefined;
   await page.getByRole("button", { name: t.retry }).click();
@@ -154,6 +160,7 @@ test("reintenta carga y escrituras fallidas, sin perder datos ni duplicar al pul
 
 test("cancelar descarta cambios y la búsqueda sin resultados se anuncia", async ({ page }) => {
   await page.goto("/");
+  await setupOwner(page);
   await create(page, "Tomate", "kg");
   await page.getByRole("button", { name: /Tomate.*ARS/ }).click();
   await page.getByLabel(t.name, { exact: true }).fill("Cambio sin guardar");
