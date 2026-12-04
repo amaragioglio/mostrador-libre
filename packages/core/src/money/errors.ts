@@ -9,7 +9,8 @@ export type MoneyErrorCode =
   | "UNSUPPORTED_CURRENCY"
   | "CURRENCY_MISMATCH"
   | "UNIT_MISMATCH"
-  | "INVALID_RATE";
+  | "INVALID_RATE"
+  | "ZERO_PRICE";
 
 export class MoneyError extends Error {
   readonly code: MoneyErrorCode;

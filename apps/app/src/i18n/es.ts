@@ -306,6 +306,7 @@ export const es = {
     errors: {
       percentage: "Escribe un porcentaje válido. Positivo sube, negativo baja.",
       negativePrice: "El descuento deja un precio negativo. Usa un descuento menor.",
+      zeroPrice: "El redondeo deja un precio en cero. Usa un múltiplo menor o sin redondeo.",
       overflow: "El precio nuevo es demasiado grande. Usa un porcentaje menor.",
       invalid: "No se pudo calcular el cambio. Revisa el porcentaje y el redondeo.",
       apply: "No se pudo aplicar el cambio. Vuelve a intentarlo.",

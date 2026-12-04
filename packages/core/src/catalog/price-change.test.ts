@@ -72,6 +72,18 @@ describe("computePriceChanges", () => {
     );
   });
 
+  it("rechaza un descuento de 100 % que deja el precio en cero", () => {
+    expect(() => computePriceChanges([product(1000, "ARS")], -10000, { mode: "none" })).toThrow(
+      expect.objectContaining({ code: "ZERO_PRICE" }),
+    );
+  });
+
+  it("rechaza un redondeo a múltiplo que deja el precio en cero", () => {
+    expect(() =>
+      computePriceChanges([product(400, "ARS")], 1000, { mode: "multiple", minor: 1000 }),
+    ).toThrow(expect.objectContaining({ code: "ZERO_PRICE" }));
+  });
+
   it("rechaza un múltiplo de redondeo no positivo", () => {
     expect(() =>
       computePriceChanges([product(1000, "ARS")], 0, { mode: "multiple", minor: 0 }),

@@ -72,6 +72,9 @@ export function computePriceChanges(
         `El nuevo precio de "${product.name}" quedaría negativo`,
       );
     }
+    if (rounded === 0n) {
+      throw new MoneyError("ZERO_PRICE", `El nuevo precio de "${product.name}" quedaría en cero`);
+    }
     return Object.freeze({
       productId: product.id,
       from: product.price,

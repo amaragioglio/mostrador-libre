@@ -59,4 +59,9 @@ describe("priceChangesFor", () => {
     const result = priceChangesFor([product(1000)], -15000, { mode: "none" });
     expect(result).toEqual({ error: messages.priceChanges.errors.negativePrice });
   });
+
+  it("traduce el precio en cero a un mensaje de la pantalla", () => {
+    const result = priceChangesFor([product(400)], 1000, { mode: "multiple", minor: 1000 });
+    expect(result).toEqual({ error: messages.priceChanges.errors.zeroPrice });
+  });
 });

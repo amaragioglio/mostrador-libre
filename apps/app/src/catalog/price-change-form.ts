@@ -62,6 +62,7 @@ export function priceChangesFor(
     if (cause instanceof Error && "code" in cause) {
       if (cause.code === "UNSAFE_INTEGER") return { error: t.overflow };
       if (cause.code === "INVALID_AMOUNT") return { error: t.negativePrice };
+      if (cause.code === "ZERO_PRICE") return { error: t.zeroPrice };
     }
     return { error: t.invalid };
   }
