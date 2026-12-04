@@ -3,7 +3,8 @@ import { formatMoney } from "../money/locale";
 import { money } from "../money/money";
 import { quantity, wholeQuantity } from "../money/quantity";
 import { addLine, emptyCart } from "../sale/cart";
-import { payment } from "../sale/payment";
+import { catalogPayment, payment, paymentSchema } from "../sale/payment";
+import { addPaymentMethod, deactivatePaymentMethod } from "../sale/payment-method-catalog";
 import { closeSale, type Sale } from "../sale/sale";
 import { buildTicket, type Ticket, type TicketLabels, type TicketStore } from "./ticket";
 
@@ -64,6 +65,28 @@ function textLines(t: Ticket): readonly string[] {
 }
 
 describe("buildTicket", () => {
+  it("muestra el nombre del medio propio en un pago histórico tras desactivarlo", () => {
+    const id = "019b1b9e-2000-7000-8000-000000000099";
+    const catalog = addPaymentMethod([], {
+      id,
+      name: "Biopago",
+      type: "other",
+      currency: "USD",
+      allowsChange: false,
+      requiresReference: true,
+    });
+    const p = catalogPayment(catalog, {
+      paymentMethodId: id,
+      amount: money(2000, "USD"),
+      reference: "123456",
+    });
+    expect(deactivatePaymentMethod(catalog, id)[0]?.active).toBe(false);
+    const oldPayment = paymentSchema.parse(JSON.parse(JSON.stringify(p)));
+    const sale = { ...saleWithChange(), payments: [oldPayment], change: null };
+    expect(ticket(sale, 80).lines).toContainEqual(
+      expect.objectContaining({ type: "row", left: "Biopago" }),
+    );
+  });
   it("devuelve un ticket inmutable con el ancho pedido", () => {
     const t = ticket(saleWithChange(), 80);
     expect(t.width).toBe(80);

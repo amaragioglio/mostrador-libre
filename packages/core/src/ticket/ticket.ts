@@ -156,7 +156,10 @@ export function buildTicket(
   // Total, cada medio de pago por separado y el vuelto (si lo hay).
   pushRow(labels.total, formatMoney(sale.total, locale));
   for (const payment of sale.payments) {
-    pushRow(labels.paymentMethods[payment.method], formatMoney(payment.amount, locale));
+    pushRow(
+      payment.paymentMethod?.name ?? labels.paymentMethods[payment.method],
+      formatMoney(payment.amount, locale),
+    );
   }
   if (sale.change) {
     pushRow(labels.change, formatMoney(sale.change.amount, locale));
