@@ -11,7 +11,6 @@ import {
   type Sale,
 } from "@mostrador-libre/core";
 import { messages } from "@/i18n";
-import { catalogLocale } from "../catalog/product-form";
 import { saveSale } from "./save-sale";
 
 export function parsePayment(
@@ -20,6 +19,7 @@ export function parsePayment(
   currency: CurrencyCode,
   saleCurrency: CurrencyCode,
   rate: ExchangeRate | null,
+  catalogLocale: string,
 ) {
   const parsed = moneyInputSchema(currency, catalogLocale).safeParse(amount);
   return paymentSchema.safeParse({
@@ -29,7 +29,7 @@ export function parsePayment(
   });
 }
 
-export function amountInput(amount: Parameters<typeof formatMoney>[0]) {
+export function amountInput(amount: Parameters<typeof formatMoney>[0], catalogLocale: string) {
   const symbol =
     new Intl.NumberFormat(catalogLocale, { style: "currency", currency: amount.currency })
       .formatToParts(0)
@@ -41,7 +41,7 @@ const notes: Partial<Record<CurrencyCode, readonly string[]>> = {
   ARS: ["100", "500", "1000", "2000", "10000", "20000"],
   VES: ["5", "10", "20", "50", "100", "200"],
 };
-export function quickAmounts(currency: CurrencyCode) {
+export function quickAmounts(currency: CurrencyCode, catalogLocale: string) {
   return (notes[currency] ?? ["1", "5", "10", "20", "50", "100"]).map((text) =>
     moneyInputSchema(currency, catalogLocale).parse(text),
   );

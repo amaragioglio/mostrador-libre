@@ -429,6 +429,7 @@ const CHECKSUMS: &[(i64, &str)] = &[
     (3, "C48D3310D0DFF286625CE4F0BF4DEA7EBC1BDB92A6C6F71C0F7EAAFDB4029E871B9FE95FF1B4ED3744BC51C898A19EDE"),
     (4, "A96B5E60A3F957C76B07999F593B81972EDF363512BB0F2F164BEEF4923E6426574FC7797C7331C307FE5DE0205BE26A"),
     (5, "024DA9F32C3651776E0219CC0B9C1F929C6AECF489D8AE2589A553A8CB60DFE807126D2A2306D7683BF1F46884E6CF38"),
+    (6, "FF005D933A29A45077EE13C9A5DEC5D7C23130D7A638D770F31B0E51479C40D266DFB64EF8ADD6DDE73C9EE851FBD854"),
 ];
 
 #[test]
@@ -450,9 +451,9 @@ fn every_published_migration_keeps_its_version_and_bytes() {
 }
 
 /// Arma, sin pasar por `Database`, una base como la dejaba el plugin `sql` en
-/// una PC donde corrieron las versiones 1 a 3: cada migración en su
+/// una PC donde corrieron las versiones 1 a `versions`: cada migración en su
 /// transacción y su fila en `_sqlx_migrations` (la misma tabla que crea sqlx).
-async fn plugin_database(path: &std::path::Path) {
+async fn plugin_database(path: &std::path::Path, versions: usize) {
     let options = sqlx::sqlite::SqliteConnectOptions::new()
         .filename(path)
         .create_if_missing(true);
@@ -469,7 +470,9 @@ async fn plugin_database(path: &std::path::Path) {
     )
     .await
     .unwrap();
-    for (&(version, description, sql), &(_, checksum)) in MIGRATIONS.iter().zip(CHECKSUMS).take(3) {
+    for (&(version, description, sql), &(_, checksum)) in
+        MIGRATIONS.iter().zip(CHECKSUMS).take(versions)
+    {
         let mut tx = conn.begin().await.unwrap();
         tx.execute(sql).await.unwrap();
         tx.execute(
@@ -496,7 +499,7 @@ async fn plugin_database(path: &std::path::Path) {
 fn a_database_created_by_the_plugin_keeps_its_data_and_only_gets_new_migrations() {
     block_on(async {
         let dir = TempDir::new();
-        plugin_database(&dir.database()).await;
+        plugin_database(&dir.database(), 3).await;
 
         // Migra: solo aplica las que faltan (4 en adelante) y conserva los datos.
         let db = Database::open(&dir.database()).await.unwrap();
@@ -522,11 +525,55 @@ fn a_database_created_by_the_plugin_keeps_its_data_and_only_gets_new_migrations(
     });
 }
 
+/// Una base creada por la versión publicada en `main` (#64, plugin `sql`): ya
+/// tiene las migraciones 1 a 6, la configuración del comercio y datos. Tiene que
+/// abrir con este migrador sin reaplicar nada y conservar todo al reabrir.
+#[test]
+fn a_database_from_the_published_app_with_store_configuration_opens_and_reopens() {
+    block_on(async {
+        let dir = TempDir::new();
+        plugin_database(&dir.database(), 6).await;
+        let options = sqlx::sqlite::SqliteConnectOptions::new().filename(dir.database());
+        let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+        conn.execute(
+            "INSERT INTO store_configuration (id, name, country, base_currency, secondary_currency, locale, created_at, updated_at)              VALUES ('tienda', 'Abasto Mary', 'VE', 'VES', 'USD', 'es-VE', 1000, 1000);              INSERT INTO exchange_rates (id, \"from\", \"to\", rate, effective_at, created_by, created_at, updated_at)              VALUES ('tasa', 'USD', 'VES', '36.5', '2026-12-03', NULL, 1000, 1000);",
+        )
+        .await
+        .unwrap();
+        conn.close().await.unwrap();
+
+        let installed = "select version, installed_on from _sqlx_migrations order by version";
+        let configuration =
+            "select name, country, base_currency, secondary_currency, locale from store_configuration";
+        let expected_configuration =
+            vec![vec![json!("Abasto Mary"), json!("VE"), json!("VES"), json!("USD"), json!("es-VE")]];
+        for _ in 0..2 {
+            let db = Database::open(&dir.database()).await.expect("no abrió la base publicada");
+            let rows = db.select(installed, &[]).await.unwrap();
+            assert_eq!(rows.len(), 6);
+            for row in &rows {
+                assert_eq!(row[1], json!("2026-11-01 10:00:00"), "reaplicó {row:?}");
+            }
+            assert_eq!(db.select(configuration, &[]).await.unwrap(), expected_configuration);
+            assert_eq!(count(&db, "products").await, 1);
+            assert_eq!(count(&db, "exchange_rates").await, 1);
+            // Y sigue escribiendo: la configuración se actualiza por el camino normal.
+            db.transaction(&[statement(
+                "update store_configuration set updated_at = updated_at + 1",
+                json!([]),
+            )])
+            .await
+            .unwrap();
+            db.close().await;
+        }
+    });
+}
+
 #[test]
 fn a_failed_migration_rolls_back_and_the_app_does_not_open() {
     block_on(async {
         let dir = TempDir::new();
-        plugin_database(&dir.database()).await;
+        plugin_database(&dir.database(), 3).await;
 
         // Una migración nueva que crea una tabla y después falla.
         let mut broken = MIGRATIONS.to_vec();

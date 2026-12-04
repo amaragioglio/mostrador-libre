@@ -41,7 +41,7 @@ export function sqliteDriver(sqlite: DatabaseSync): SqlDriver {
 
 interface TestStorage {
   sqlite: DatabaseSync;
-  failNext: "read" | "rateRead" | "write" | undefined;
+  failNext: "read" | "rateRead" | "write" | "configurationRead" | "configurationWrite" | undefined;
   writeDelay: number;
 }
 
@@ -78,7 +78,9 @@ export const test = base.extend<{ storage: TestStorage }>({
           if (
             (storage.failNext === "read" && /^select .* from "products"/i.test(statement.sql)) ||
             (storage.failNext === "rateRead" &&
-              /^select .* from "exchange_rates"/i.test(statement.sql))
+              /^select .* from "exchange_rates"/i.test(statement.sql)) ||
+            (storage.failNext === "configurationRead" &&
+              /^select .* from "store_configuration"/i.test(statement.sql))
           ) {
             throw new Error("Error simulado del disco");
           }
@@ -86,7 +88,13 @@ export const test = base.extend<{ storage: TestStorage }>({
         }
         if (command === "db_transaction") {
           const statements = args.statements ?? [];
-          if (storage.failNext === "write") {
+          const configurationWrite = statements.some(({ sql }) =>
+            /^insert into "store_configuration"/i.test(sql),
+          );
+          if (
+            storage.failNext === "write" ||
+            (storage.failNext === "configurationWrite" && configurationWrite)
+          ) {
             storage.failNext = undefined;
             throw new Error("Error simulado del disco");
           }

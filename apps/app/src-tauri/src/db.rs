@@ -99,6 +99,11 @@ pub(crate) const MIGRATIONS: &[MigrationSpec] = &[
         "tasa_del_dia",
         include_str!("../../../../packages/db/drizzle/0004_tasa_del_dia.sql"),
     ),
+    (
+        6,
+        "configuracion_del_comercio",
+        include_str!("../../../../packages/db/drizzle/0005_configuracion_del_comercio.sql"),
+    ),
 ];
 
 #[derive(Debug)]

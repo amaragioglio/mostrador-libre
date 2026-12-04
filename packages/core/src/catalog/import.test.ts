@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { SUPPORTED_CURRENCIES } from "../money/currency";
 import { money } from "../money/money";
 import { catalogTemplateCsv, parseCatalogImport, parseCsv } from "./import";
 
@@ -127,8 +128,17 @@ describe("parseCatalogImport", () => {
 });
 
 describe("catalogTemplateCsv", () => {
+  it.each(SUPPORTED_CURRENCIES)(
+    "permite descargar una plantilla válida con %s como moneda base",
+    (currency) => {
+      const parsed = parseCatalogImport(catalogTemplateCsv(currency), "es-VE");
+      expect(parsed.ok).toBe(true);
+      if (parsed.ok)
+        expect(parsed.rows.map((row) => row.data?.price.currency)).toEqual([currency, currency]);
+    },
+  );
   it("se puede volver a leer con parseCatalogImport", () => {
-    const template = catalogTemplateCsv();
+    const template = catalogTemplateCsv("USD");
     expect(template).toContain("nombre;codigo_de_barras;unidad_de_venta;precio;moneda");
     const result = parseCatalogImport(template, locale);
     expect(result).toMatchObject({ ok: true });

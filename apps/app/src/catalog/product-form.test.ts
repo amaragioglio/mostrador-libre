@@ -1,6 +1,9 @@
 import { money, type Product, SUPPORTED_CURRENCIES } from "@mostrador-libre/core";
 import { describe, expect, it } from "vitest";
+import { venezuelaConfiguration } from "../store/test-fixtures";
 import { filterProducts, productFormValues, validateProductForm } from "./product-form";
+
+const configuration = { locale: "es-AR", baseCurrency: "ARS" } as const;
 
 const product: Product = {
   id: "test-product",
@@ -14,8 +17,23 @@ const product: Product = {
 };
 
 describe("adaptador del formulario de productos", () => {
+  it("usa la moneda base y el formato de Venezuela, y conserva la moneda al editar", () => {
+    const values = {
+      ...productFormValues(venezuelaConfiguration),
+      name: "Harina",
+      price: "1.234,56",
+    };
+    expect(values.currency).toBe("USD");
+    expect(validateProductForm(values, venezuelaConfiguration.locale).data?.price).toEqual(
+      money(123456, "USD"),
+    );
+    expect(productFormValues(venezuelaConfiguration, product).currency).toBe("ARS");
+  });
   it("usa core para leer centavos exactos y preservar códigos con ceros", () => {
-    const result = validateProductForm({ ...productFormValues(product), name: " Arroz " });
+    const result = validateProductForm(
+      { ...productFormValues(configuration, product), name: " Arroz " },
+      "es-AR",
+    );
     expect(result.data).toEqual({
       name: "Arroz",
       barcode: "00123",
@@ -25,12 +43,15 @@ describe("adaptador del formulario de productos", () => {
   });
 
   it("acepta precio cero y código vacío para productos por peso", () => {
-    const result = validateProductForm({
-      ...productFormValues(),
-      name: "Tomate",
-      price: "0",
-      saleUnit: "kg",
-    });
+    const result = validateProductForm(
+      {
+        ...productFormValues(configuration),
+        name: "Tomate",
+        price: "0",
+        saleUnit: "kg",
+      },
+      "es-AR",
+    );
     expect(result.data).toEqual({
       name: "Tomate",
       barcode: null,
@@ -43,18 +64,22 @@ describe("adaptador del formulario de productos", () => {
     "rechaza precio inválido: %s",
     (price) => {
       expect(
-        validateProductForm({ ...productFormValues(product), price }).errors?.price,
+        validateProductForm({ ...productFormValues(configuration, product), price }, "es-AR").errors
+          ?.price,
       ).toBeTruthy();
     },
   );
 
   it("traduce los errores de nombre, unidad y moneda", () => {
-    const result = validateProductForm({
-      ...productFormValues(),
-      name: "  ",
-      saleUnit: "ton",
-      currency: "XXX",
-    });
+    const result = validateProductForm(
+      {
+        ...productFormValues(configuration),
+        name: "  ",
+        saleUnit: "ton",
+        currency: "XXX",
+      },
+      "es-AR",
+    );
     expect(result.errors).toMatchObject({
       name: expect.any(String),
       saleUnit: expect.any(String),
@@ -64,12 +89,16 @@ describe("adaptador del formulario de productos", () => {
 
   it("respeta las monedas sin decimales", () => {
     expect(
-      validateProductForm({ ...productFormValues(product), currency: "CLP", price: "1,50" }).errors
-        ?.price,
+      validateProductForm(
+        { ...productFormValues(configuration, product), currency: "CLP", price: "1,50" },
+        "es-AR",
+      ).errors?.price,
     ).toBeTruthy();
     expect(
-      validateProductForm({ ...productFormValues(product), currency: "CLP", price: "1.500" }).data
-        ?.price,
+      validateProductForm(
+        { ...productFormValues(configuration, product), currency: "CLP", price: "1.500" },
+        "es-AR",
+      ).data?.price,
     ).toEqual(money(1500, "CLP"));
   });
 
@@ -77,13 +106,18 @@ describe("adaptador del formulario de productos", () => {
     "editar y guardar en %s conserva el entero seguro máximo",
     (currency) => {
       const original = { ...product, price: money(Number.MAX_SAFE_INTEGER, currency) };
-      expect(validateProductForm(productFormValues(original)).data?.price).toEqual(original.price);
+      expect(
+        validateProductForm(productFormValues(configuration, original), "es-AR").data?.price,
+      ).toEqual(original.price);
     },
   );
 
   it("permite cambiar moneda sin arrastrar un símbolo de la anterior", () => {
     expect(
-      validateProductForm({ ...productFormValues(product), currency: "USD" }).data?.price,
+      validateProductForm(
+        { ...productFormValues(configuration, product), currency: "USD" },
+        "es-AR",
+      ).data?.price,
     ).toEqual(money(1250, "USD"));
   });
 });
@@ -91,10 +125,10 @@ describe("adaptador del formulario de productos", () => {
 describe("búsqueda de productos activos", () => {
   const other = { ...product, id: "other", name: "Leche", barcode: null };
   it("busca por nombre sin distinguir mayúsculas y por código completo o parcial", () => {
-    expect(filterProducts([product, other], " ARROZ ")).toEqual([product]);
-    expect(filterProducts([product, other], "001")).toEqual([product]);
-    expect(filterProducts([product, other], "leche")).toEqual([other]);
-    expect(filterProducts([product, other], "")).toEqual([product, other]);
-    expect(filterProducts([product, other], "inexistente")).toEqual([]);
+    expect(filterProducts([product, other], " ARROZ ", "es-AR")).toEqual([product]);
+    expect(filterProducts([product, other], "001", "es-AR")).toEqual([product]);
+    expect(filterProducts([product, other], "leche", "es-AR")).toEqual([other]);
+    expect(filterProducts([product, other], "", "es-AR")).toEqual([product, other]);
+    expect(filterProducts([product, other], "inexistente", "es-AR")).toEqual([]);
   });
 });

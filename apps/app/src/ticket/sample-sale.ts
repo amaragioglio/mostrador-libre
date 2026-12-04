@@ -1,5 +1,6 @@
 import {
   addLine,
+  type CurrencyCode,
   closeSale,
   emptyCart,
   money,
@@ -19,22 +20,22 @@ export const sampleStore = {
 } as const;
 
 /** Venta cerrada de ejemplo: 7,70 USD, pagada con 10 USD (vuelto 2,30 USD). */
-export function sampleSale(): Sale {
-  let cart = emptyCart("USD");
+export function sampleSale(currency: CurrencyCode = "USD"): Sale {
+  let cart = emptyCart(currency);
   cart = addLine(cart, {
     id: "l1",
-    product: { id: "p1", name: "Harina de maíz", saleUnit: "unit", price: money(250, "USD") },
+    product: { id: "p1", name: "Harina de maíz", saleUnit: "unit", price: money(250, currency) },
     quantity: wholeQuantity(2, "unit"),
   });
   cart = addLine(cart, {
     id: "l2",
-    product: { id: "p2", name: "Tomate redondo", saleUnit: "kg", price: money(120, "USD") },
+    product: { id: "p2", name: "Tomate redondo", saleUnit: "kg", price: money(120, currency) },
     quantity: quantity(750, "kg"),
   });
   cart = addLine(cart, {
     id: "l3",
-    product: { id: "p3", name: "Leche entera", saleUnit: "l", price: money(180, "USD") },
+    product: { id: "p3", name: "Leche entera", saleUnit: "l", price: money(180, currency) },
     quantity: wholeQuantity(1, "l"),
   });
-  return closeSale(cart, [payment({ method: "cash", amount: money(1000, "USD") })]);
+  return closeSale(cart, [payment({ method: "cash", amount: money(1000, currency) })]);
 }

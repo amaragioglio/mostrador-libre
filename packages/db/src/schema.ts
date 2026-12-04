@@ -1,4 +1,10 @@
-import { QUANTITY_UNITS, SUPPORTED_CURRENCIES, USER_ROLES } from "@mostrador-libre/core";
+import {
+  QUANTITY_UNITS,
+  STORE_COUNTRIES,
+  STORE_LOCALES,
+  SUPPORTED_CURRENCIES,
+  USER_ROLES,
+} from "@mostrador-libre/core";
 import { sql } from "drizzle-orm";
 import {
   type AnySQLiteColumn,
@@ -108,6 +114,43 @@ export const settings = sqliteTable(
   (table) => [
     check(
       "settings_timestamps_are_integers",
+      sql`typeof(${col(table.createdAt)}) = 'integer' and typeof(${col(table.updatedAt)}) = 'integer'`,
+    ),
+  ],
+);
+
+/** El UUID identifica la configuración; el índice constante permite una sola fila. */
+export const storeConfiguration = sqliteTable(
+  "store_configuration",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    country: text("country", { enum: STORE_COUNTRIES }).notNull(),
+    baseCurrency: text("base_currency").notNull(),
+    secondaryCurrency: text("secondary_currency"),
+    locale: text("locale", { enum: STORE_LOCALES }).notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("store_configuration_single_row").on(sql`(1)`),
+    check(
+      "store_configuration_name_is_valid",
+      sql`length(trim(${col(table.name)})) between 1 and 120`,
+    ),
+    check(
+      "store_configuration_country_locale_match",
+      sql`(${col(table.country)} = 'AR' and ${col(table.locale)} = 'es-AR') or (${col(table.country)} = 'VE' and ${col(table.locale)} = 'es-VE')`,
+    ),
+    check(
+      "store_configuration_base_currency_is_supported",
+      sql`${col(table.baseCurrency)} in (${currencyList})`,
+    ),
+    check(
+      "store_configuration_secondary_currency_is_valid",
+      sql`${col(table.secondaryCurrency)} is null or (${col(table.secondaryCurrency)} in (${currencyList}) and ${col(table.secondaryCurrency)} != ${col(table.baseCurrency)})`,
+    ),
+    check(
+      "store_configuration_timestamps_are_integers",
       sql`typeof(${col(table.createdAt)}) = 'integer' and typeof(${col(table.updatedAt)}) = 'integer'`,
     ),
   ],
