@@ -3,6 +3,13 @@ import { currencyCodeSchema } from "../money/schemas";
 
 export const STORE_COUNTRIES = ["AR", "VE"] as const;
 export const STORE_LOCALES = ["es-AR", "es-VE"] as const;
+/**
+ * Rubro del comercio: decide qué funciones vienen prendidas (ADR 0008).
+ * `general` agrupa almacén, minimarket, bodega y abasto. Sumar uno exige migración.
+ */
+export const BUSINESS_TYPES = ["general", "greengrocer", "butcher"] as const;
+export const businessTypeSchema = z.enum(BUSINESS_TYPES);
+export type BusinessType = z.infer<typeof businessTypeSchema>;
 
 export const storeConfigurationInputSchema = z
   .object({
@@ -31,6 +38,6 @@ export const storeConfigurationInputSchema = z
 
 export type StoreConfigurationInput = z.infer<typeof storeConfigurationInputSchema>;
 export const storeConfigurationSchema = storeConfigurationInputSchema
-  .safeExtend({ id: z.uuidv7() })
+  .safeExtend({ id: z.uuidv7(), businessType: businessTypeSchema })
   .readonly();
 export type StoreConfiguration = z.infer<typeof storeConfigurationSchema>;

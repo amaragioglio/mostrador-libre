@@ -1,4 +1,9 @@
-import { type Product, QUANTITY_UNITS, SUPPORTED_CURRENCIES } from "@mostrador-libre/core";
+import {
+  FEATURES,
+  type Product,
+  QUANTITY_UNITS,
+  SUPPORTED_CURRENCIES,
+} from "@mostrador-libre/core";
 import {
   createProduct,
   type Database,
@@ -11,6 +16,7 @@ import { Alert, Button, Field } from "@mostrador-libre/ui";
 import { useRef, useState } from "react";
 import { type Resolver, useForm } from "react-hook-form";
 import { messages } from "@/i18n";
+import { useFeatures } from "../features/StoreFeatures";
 import { useStoreConfiguration } from "../store/StoreConfiguration";
 import { type ProductFormValues, productFormValues, validateProductForm } from "./product-form";
 
@@ -48,6 +54,12 @@ export function ProductEditor({
   onCancel,
 }: ProductEditorProps) {
   const configuration = useStoreConfiguration();
+  const sellsByWeight = useFeatures().isEnabled(FEATURES.saleByWeight);
+  // Sin venta por peso se ocultan kilo y litro para productos nuevos; un producto
+  // que ya es por peso conserva su unidad (ADR 0008: apagar no cambia datos).
+  const units = QUANTITY_UNITS.filter(
+    (unit) => sellsByWeight || unit === "unit" || unit === product?.saleUnit,
+  );
   const t = messages.catalog;
   const [pending, setPending] = useState(false);
   const locked = useRef(false);
@@ -127,7 +139,7 @@ export function ProductEditor({
               aria-describedby={errors.saleUnit ? "product-unit-error" : undefined}
               className="min-h-14 rounded-sm border border-input bg-background p-3 text-foreground"
             >
-              {QUANTITY_UNITS.map((unit) => (
+              {units.map((unit) => (
                 <option key={unit} value={unit}>
                   {t.units[unit]}
                 </option>

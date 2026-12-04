@@ -3,6 +3,7 @@
 export const CORE_PACKAGE_NAME = "@mostrador-libre/core";
 export * from "./catalog/import";
 export * from "./catalog/product";
+export * from "./features/index";
 export * from "./money/index";
 export * from "./sale/index";
 export * from "./settings/setting";

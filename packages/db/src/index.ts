@@ -35,3 +35,9 @@ export { DuplicateColumnError } from "./row-shape";
 export * as schema from "./schema";
 export { getSetting, setSetting } from "./settings";
 export { createStoreConfiguration, getStoreConfiguration } from "./store-configuration";
+export {
+  listStoreFeatures,
+  StoreConfigurationMissingError,
+  setStoreBusinessType,
+  setStoreFeature,
+} from "./store-features";

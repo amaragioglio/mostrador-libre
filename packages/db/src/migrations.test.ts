@@ -70,6 +70,7 @@ describe("migraciones", () => {
       "products",
       "settings",
       "store_configuration",
+      "store_features",
       "users",
     ]);
   });

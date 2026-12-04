@@ -7,6 +7,7 @@ export const argentinaConfiguration: StoreConfiguration = {
   baseCurrency: "ARS",
   secondaryCurrency: null,
   locale: "es-AR",
+  businessType: "general",
 };
 export const venezuelaConfiguration: StoreConfiguration = {
   ...argentinaConfiguration,

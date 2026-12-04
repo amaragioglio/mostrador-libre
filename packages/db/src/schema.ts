@@ -1,4 +1,5 @@
 import {
+  BUSINESS_TYPES,
   QUANTITY_UNITS,
   STORE_COUNTRIES,
   STORE_LOCALES,
@@ -49,6 +50,7 @@ const maxSafeInteger = sql.raw(String(Number.MAX_SAFE_INTEGER));
 const sqlList = (values: readonly string[]) =>
   sql.raw(values.map((value) => `'${value}'`).join(", "));
 const saleUnitList = sqlList(QUANTITY_UNITS);
+const businessTypeList = sqlList(BUSINESS_TYPES);
 /**
  * Una moneda inválida en una sola fila haría fallar la lectura de toda la lista
  * (`toProduct` valida con `core`). Sumar una moneda a `core` exige una migración
@@ -129,10 +131,16 @@ export const storeConfiguration = sqliteTable(
     baseCurrency: text("base_currency").notNull(),
     secondaryCurrency: text("secondary_currency"),
     locale: text("locale", { enum: STORE_LOCALES }).notNull(),
+    /** Rubro (ADR 0008). Las instalaciones anteriores quedan en `general`. */
+    businessType: text("business_type", { enum: BUSINESS_TYPES }).notNull().default("general"),
     ...timestamps,
   },
   (table) => [
     uniqueIndex("store_configuration_single_row").on(sql`(1)`),
+    check(
+      "store_configuration_business_type_is_known",
+      sql`${col(table.businessType)} in (${businessTypeList})`,
+    ),
     check(
       "store_configuration_name_is_valid",
       sql`length(trim(${col(table.name)})) between 1 and 120`,
@@ -151,6 +159,32 @@ export const storeConfiguration = sqliteTable(
     ),
     check(
       "store_configuration_timestamps_are_integers",
+      sql`typeof(${col(table.createdAt)}) = 'integer' and typeof(${col(table.updatedAt)}) = 'integer'`,
+    ),
+  ],
+);
+
+/**
+ * Funciones que el dueño prendió o apagó (ADR 0008). Solo hay fila para las que
+ * tocó; las demás siguen el valor por defecto de su rubro. Apagar una función
+ * cambia `enabled` y nada más: ningún otro dato se borra ni se modifica.
+ */
+export const storeFeatures = sqliteTable(
+  "store_features",
+  {
+    id: text("id").primaryKey(),
+    featureId: text("feature_id").notNull().unique(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    check(
+      "store_features_feature_id_is_valid",
+      sql`length(${col(table.featureId)}) between 3 and 80 and ${col(table.featureId)} glob '[a-z]*.[a-z]*' and ${col(table.featureId)} not glob '*[^a-zA-Z0-9.]*'`,
+    ),
+    check("store_features_enabled_is_boolean", sql`${col(table.enabled)} in (0, 1)`),
+    check(
+      "store_features_timestamps_are_integers",
       sql`typeof(${col(table.createdAt)}) = 'integer' and typeof(${col(table.updatedAt)}) = 'integer'`,
     ),
   ],
