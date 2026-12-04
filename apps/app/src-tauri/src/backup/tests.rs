@@ -82,7 +82,10 @@ fn day(text: &str) -> Day {
     Day::parse(text).unwrap()
 }
 
-/// Productos, una configuración y una tasa del día.
+const INSERT_STORE_CONFIGURATION: &str = "insert into store_configuration (id, name, country, base_currency, secondary_currency, locale, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?)";
+
+/// Productos, una configuración, una tasa del día y la configuración del
+/// comercio (migración 6, #64).
 async fn create_data(db: &Database) {
     let mut statements = Vec::new();
     for (id, name, price) in [
@@ -103,6 +106,19 @@ async fn create_data(db: &Database) {
         "insert into exchange_rates (id, \"from\", \"to\", rate, effective_at, created_by, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?)",
         json!(["r1", "USD", "VES", "36.5", "2026-12-03", null, 1_000, 1_000]),
     ));
+    statements.push(statement(
+        INSERT_STORE_CONFIGURATION,
+        json!([
+            "c1",
+            "Almacén Don Pepe",
+            "VE",
+            "VES",
+            "USD",
+            "es-VE",
+            1_000,
+            1_000
+        ]),
+    ));
     db.transaction(&statements).await.unwrap();
 }
 
@@ -113,6 +129,7 @@ async fn snapshot(db: &Database) -> Vec<Vec<Vec<Value>>> {
         "select * from products order by id",
         "select * from settings order by id",
         "select * from exchange_rates order by id",
+        "select * from store_configuration order by id",
     ] {
         tables.push(db.select(sql, &[]).await.unwrap());
     }
@@ -129,6 +146,10 @@ async fn break_data(db: &Database) {
             json!([]),
         ),
         statement("update settings set value = 'cualquier cosa'", json!([])),
+        statement(
+            "update store_configuration set name = 'Otro', country = 'AR', locale = 'es-AR', base_currency = 'ARS', secondary_currency = null",
+            json!([]),
+        ),
         statement("drop table exchange_rates", json!([])),
     ])
     .await
@@ -508,13 +529,20 @@ fn a_backup_of_an_older_version_gets_the_new_migrations() {
         assert_eq!(migrations, vec![vec![json!(MIGRATIONS.len())]]);
         let products = db.select("select id from products", &[]).await.unwrap();
         assert_eq!(products, vec![vec![json!("p1")]]);
-        // La tabla de la última migración existe y se puede usar.
+        // La tabla de la última migración (configuración del comercio, #64)
+        // existe, vacía, y se puede usar.
         assert_eq!(
-            db.select("select count(*) from exchange_rates", &[])
+            db.select("select count(*) from store_configuration", &[])
                 .await
                 .unwrap(),
             vec![vec![json!(0)]]
         );
+        db.transaction(&[statement(
+            INSERT_STORE_CONFIGURATION,
+            json!(["c1", "Verdulería", "AR", "ARS", null, "es-AR", 1_000, 1_000]),
+        )])
+        .await
+        .unwrap();
         db.close().await;
     });
 }
