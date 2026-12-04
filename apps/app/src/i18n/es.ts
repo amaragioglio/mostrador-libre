@@ -153,6 +153,8 @@ export const es = {
       scalePrice:
         "Este producto no tiene precio por kg. No se puede calcular el peso de la etiqueta.",
       quantity: "Escribe una cantidad mayor que cero con hasta 3 decimales.",
+      fixedTotalLine:
+        "Esta línea viene de una etiqueta con importe: su cantidad no se cambia. Para llevar otra, escanéala de nuevo.",
       currency: "Este producto tiene otra moneda. Usa productos en la moneda del carrito.",
       add: "No se pudo actualizar el carrito. Revisa la cantidad; tus productos siguen aquí.",
     },
