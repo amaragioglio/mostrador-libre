@@ -73,13 +73,15 @@ describe("configuración persistida", () => {
     let sqlite = new DatabaseSync(file.path);
     try {
       const all = migrations();
-      for (const migration of all.slice(0, -1)) sqlite.exec(migration.sql);
+      const configurationIndex = all.findIndex(
+        (migration) => migration.tag === "0005_configuracion_del_comercio",
+      );
+      expect(configurationIndex).toBeGreaterThan(0);
+      for (const migration of all.slice(0, configurationIndex)) sqlite.exec(migration.sql);
       sqlite.exec(
         "INSERT INTO products (id, name, sale_unit, price_minor, currency, created_at, updated_at) VALUES ('p1', 'Arroz', 'unit', 1250, 'ARS', 0, 0)",
       );
-      const latest = all.at(-1);
-      expect(latest?.tag).toBe("0005_configuracion_del_comercio");
-      sqlite.exec(latest?.sql ?? "");
+      for (const migration of all.slice(configurationIndex)) sqlite.exec(migration.sql);
       const saved = await createStoreConfiguration(createDatabase(driverFor(sqlite)), input);
       sqlite.close();
       sqlite = new DatabaseSync(file.path);

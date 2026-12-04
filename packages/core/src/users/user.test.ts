@@ -64,6 +64,7 @@ describe("usuarios y permisos", () => {
       "stock.adjust",
       "product.manage",
       "user.manage",
+      "store.configure",
     ] as const) {
       expect(canPerform(cashier, permission)).toBe(false);
     }

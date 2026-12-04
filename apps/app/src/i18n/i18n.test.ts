@@ -34,6 +34,7 @@ describe("base de traducciones", () => {
       showcase: { ...es.showcase, brand: "Mostrador Libre · Argentina" },
       database: es.database,
       store: es.store,
+      features: es.features,
       catalog: es.catalog,
       sale: es.sale,
       checkout: es.checkout,

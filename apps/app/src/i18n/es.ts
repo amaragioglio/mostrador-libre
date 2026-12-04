@@ -26,6 +26,67 @@ export const es = {
       load: "No se pudo cargar la configuración del comercio.",
     },
   },
+  features: {
+    settings: "Ajustes",
+    title: "Funciones del comercio",
+    hint: "Prende lo que usa tu comercio y apaga lo que no. Apagar una función solo la oculta: no se borra ningún dato.",
+    loading: "Cargando las funciones del comercio…",
+    saved: "Cambio guardado.",
+    businessType: "Rubro",
+    businessTypeHint:
+      "Las funciones que no cambiaste siguen lo recomendado para tu rubro. Las que cambiaste quedan como las dejaste.",
+    businessTypes: {
+      general: "Almacén, minimarket, bodega o abasto",
+      greengrocer: "Verdulería",
+      butcher: "Carnicería",
+    },
+    listTitle: "Funciones",
+    requires: "Necesita: {features}.",
+    comingSoon: "(Todavía no está en la app: queda lista para cuando llegue.)",
+    items: {
+      "sale.byWeight": {
+        name: "Venta por peso",
+        description:
+          "Productos por kilo o litro. Si la apagas, los productos que ya tienes por peso se siguen vendiendo igual.",
+      },
+      "sale.scaleBarcodes": {
+        name: "Códigos de balanza",
+        description: "Leer las etiquetas que imprime la balanza, con peso o importe.",
+      },
+      "credit.accounts": {
+        name: "Fiado",
+        description: "Cuentas de clientes con límite de crédito y abonos.",
+      },
+      "cashSession.shifts": {
+        name: "Turnos de caja",
+        description: "Abrir y cerrar la caja con arqueo por medio de pago y moneda.",
+      },
+      "stock.lowStockAlert": {
+        name: "Aviso de stock bajo",
+        description: "Avisar cuando un producto llega a su stock mínimo.",
+      },
+      "stock.sellWithoutStock": {
+        name: "Vender sin stock",
+        description: "Permitir la venta aunque el stock calculado esté en cero.",
+      },
+      "sale.openAmount": {
+        name: "Monto libre",
+        description: "Cobrar un importe sin elegir un producto, por ejemplo «varios».",
+      },
+      "checkout.mixedChange": {
+        name: "Vuelto mixto",
+        description: "Dar el vuelto en dos monedas, por ejemplo dólares y bolívares.",
+      },
+      "expense.daily": {
+        name: "Gastos del día",
+        description: "Anotar gastos pagados desde la caja y ver la ganancia del día.",
+      },
+    } as Record<string, { name: string; description: string } | undefined>,
+    errors: {
+      load: "No se pudieron cargar las funciones del comercio.",
+      save: "No se pudo guardar el cambio. Vuelve a intentarlo.",
+    },
+  },
   showcase: {
     brand: "Mostrador Libre",
     brandMark: "m.",

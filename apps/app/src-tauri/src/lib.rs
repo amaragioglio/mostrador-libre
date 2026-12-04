@@ -54,6 +54,12 @@ fn migrations() -> Vec<Migration> {
             ),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 7,
+            description: "funciones_activables",
+            sql: include_str!("../../../../packages/db/drizzle/0006_funciones_activables.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 

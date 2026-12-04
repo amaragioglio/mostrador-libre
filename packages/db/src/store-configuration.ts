@@ -20,7 +20,12 @@ export async function createStoreConfiguration(
   now = new Date(),
 ): Promise<StoreConfiguration> {
   const valid = storeConfigurationInputSchema.parse(input);
-  const value = storeConfigurationSchema.parse({ ...valid, id: uuidv7(now.getTime()) });
+  // El asistente no pregunta el rubro: arranca en `general` y se cambia en Ajustes (ADR 0008).
+  const value = storeConfigurationSchema.parse({
+    ...valid,
+    id: uuidv7(now.getTime()),
+    businessType: "general",
+  });
   await db.insert(storeConfiguration).values({ ...value, createdAt: now, updatedAt: now });
   return value;
 }

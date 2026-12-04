@@ -30,6 +30,7 @@ export const PERMISSIONS = [
   "stock.adjust",
   "product.manage",
   "user.manage",
+  "store.configure",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 

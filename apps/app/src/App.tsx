@@ -15,7 +15,9 @@ import {
   type DailyExchangeRateState,
 } from "./exchange-rate/DailyExchangeRate";
 import { ExchangeRatePanel } from "./exchange-rate/ExchangeRatePanel";
+import { StoreFeaturesProvider } from "./features/StoreFeatures";
 import { SaleScreen } from "./sale/SaleScreen";
+import { Settings } from "./settings/Settings";
 import { CompleteStoreConfiguration, StoreConfigurationContext } from "./store/StoreConfiguration";
 import { sampleSale } from "./ticket/sample-sale";
 import { TicketPreview } from "./ticket/TicketPreview";
@@ -60,6 +62,7 @@ export function App({ database }: { database: Database }) {
   const [showUsers, setShowUsers] = useState(false);
   const [showSale, setShowSale] = useState(false);
   const [showTicket, setShowTicket] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const demoSale = useMemo(
     () => sampleSale(configuration?.baseCurrency),
     [configuration?.baseCurrency],
@@ -116,6 +119,7 @@ export function App({ database }: { database: Database }) {
                     setShowUsers(false);
                     setShowSale(false);
                     setShowTicket(false);
+                    setShowSettings(false);
                   }}
                 >
                   {messages.users.switchUser}
@@ -124,9 +128,26 @@ export function App({ database }: { database: Database }) {
                   <Button
                     variant="outline"
                     aria-pressed={showUsers}
-                    onClick={() => setShowUsers(!showUsers)}
+                    onClick={() => {
+                      setShowUsers(!showUsers);
+                      setShowSettings(false);
+                    }}
                   >
                     {showUsers ? messages.catalog.title : messages.users.manage}
+                  </Button>
+                )}
+                {canPerform(session.user, "store.configure") && (
+                  <Button
+                    variant="outline"
+                    aria-pressed={showSettings}
+                    onClick={() => {
+                      setShowSettings(!showSettings);
+                      setShowUsers(false);
+                      setShowSale(false);
+                      setShowTicket(false);
+                    }}
+                  >
+                    {showSettings ? messages.catalog.title : messages.features.settings}
                   </Button>
                 )}
                 <Button
@@ -136,6 +157,7 @@ export function App({ database }: { database: Database }) {
                     setShowSale(!showSale);
                     setShowUsers(false);
                     setShowTicket(false);
+                    setShowSettings(false);
                   }}
                 >
                   {showSale ? messages.catalog.title : messages.sale.title}
@@ -146,6 +168,7 @@ export function App({ database }: { database: Database }) {
                   onClick={() => {
                     setShowTicket(!showTicket);
                     setShowSale(false);
+                    setShowSettings(false);
                   }}
                 >
                   {showTicket ? messages.catalog.title : messages.ticket.title}
@@ -166,23 +189,34 @@ export function App({ database }: { database: Database }) {
                 )
               ) : (
                 <StoreConfigurationContext value={configuration}>
-                  <SaleScreen database={database} active={showSale && !showUsers} />
-                  {showUsers && canPerform(session.user, "user.manage") ? (
-                    <UserManagement authentication={authentication} session={session} />
-                  ) : showTicket ? (
-                    <TicketPreview sale={demoSale} store={{ name: configuration.name }} />
-                  ) : (
-                    <div hidden={showSale}>
-                      {configuration.country === "AR" && (
-                        <ExchangeRatePanel database={database} configuration={configuration} />
-                      )}
-                      <Catalog
+                  <StoreFeaturesProvider database={database} configuration={configuration}>
+                    <SaleScreen database={database} active={showSale && !showUsers} />
+                    {showUsers && canPerform(session.user, "user.manage") ? (
+                      <UserManagement authentication={authentication} session={session} />
+                    ) : showSettings && canPerform(session.user, "store.configure") ? (
+                      <Settings
                         database={database}
-                        authentication={authentication}
-                        session={session}
+                        configuration={configuration}
+                        authorize={() =>
+                          authentication.authorize(session, "store.configure").then(() => undefined)
+                        }
+                        onConfigurationChange={setConfiguration}
                       />
-                    </div>
-                  )}
+                    ) : showTicket ? (
+                      <TicketPreview sale={demoSale} store={{ name: configuration.name }} />
+                    ) : (
+                      <div hidden={showSale}>
+                        {configuration.country === "AR" && (
+                          <ExchangeRatePanel database={database} configuration={configuration} />
+                        )}
+                        <Catalog
+                          database={database}
+                          authentication={authentication}
+                          session={session}
+                        />
+                      </div>
+                    )}
+                  </StoreFeaturesProvider>
                 </StoreConfigurationContext>
               )}
             </>

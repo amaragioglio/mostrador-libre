@@ -43,6 +43,13 @@
       "when": 1796321247334,
       "tag": "0005_configuracion_del_comercio",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796410155533,
+      "tag": "0006_funciones_activables",
+      "breakpoints": true
     }
   ]
 }
