@@ -1,3 +1,4 @@
+import { type CurrencyCode, minorUnits } from "../money/currency";
 import type { Money } from "../money/money";
 import type { QuantityUnit } from "../money/quantity";
 import { currencyCodeSchema, moneyInputSchema, quantityUnitSchema } from "../money/schemas";
@@ -198,11 +199,17 @@ export function parseCatalogImport(csv: string, locale: string): CatalogImportRe
 }
 
 /** Plantilla descargable: cabecera + dos filas de ejemplo (delimitador `;`). */
-export function catalogTemplateCsv(): string {
+export function catalogTemplateCsv(currency: CurrencyCode): string {
   const header = IMPORT_COLUMN_HEADERS.map(([, text]) => text).join(";");
   const examples = [
-    ["Arroz 1 kg", "7790070012345", "unit", "12,50", "USD"].join(";"),
-    ["Tomate perita", "", "kg", "399,00", "ARS"].join(";"),
+    [
+      "Arroz 1 kg",
+      "7790070012345",
+      "unit",
+      minorUnits(currency) === 0 ? "12" : "12,50",
+      currency,
+    ].join(";"),
+    ["Tomate perita", "", "kg", "399", currency].join(";"),
   ];
   return `${[header, ...examples].join("\r\n")}\r\n`;
 }

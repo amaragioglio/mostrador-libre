@@ -65,7 +65,13 @@ describe("migraciones", () => {
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
       .all()
       .map((row) => row.name);
-    expect(tables).toEqual(["exchange_rates", "products", "settings", "users"]);
+    expect(tables).toEqual([
+      "exchange_rates",
+      "products",
+      "settings",
+      "store_configuration",
+      "users",
+    ]);
   });
 
   it("products tiene las columnas del issue", () => {
@@ -229,8 +235,11 @@ describe("migraciones", () => {
       const sqlite = new DatabaseSync(":memory:");
       try {
         const all = migrations();
-        const last = all[all.length - 1];
-        for (const migration of all.slice(0, -1)) sqlite.exec(migration.sql);
+        const rateMigrationIndex = all.findIndex(
+          (migration) => migration.tag === "0004_tasa_del_dia",
+        );
+        const last = all[rateMigrationIndex];
+        for (const migration of all.slice(0, rateMigrationIndex)) sqlite.exec(migration.sql);
         insertProduct(sqlite, { barcode: "'7790070012345'" });
         sqlite.exec(last?.sql ?? "");
         expect(

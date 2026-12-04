@@ -5,11 +5,9 @@ import {
   type Product,
   type ProductInput,
   productInputSchema,
+  type StoreConfigurationInput,
 } from "@mostrador-libre/core";
 import { messages } from "@/i18n";
-
-// La app todavía no tiene selector de país: coincide con la muestra existente.
-export const catalogLocale = "es-AR";
 
 export interface ProductFormValues {
   name: string;
@@ -21,7 +19,11 @@ export interface ProductFormValues {
 
 export type ProductFormErrors = Partial<Record<keyof ProductFormValues, string>>;
 
-export function productFormValues(product?: Product): ProductFormValues {
+export function productFormValues(
+  configuration: Pick<StoreConfigurationInput, "locale" | "baseCurrency">,
+  product?: Product,
+): ProductFormValues {
+  const catalogLocale = configuration.locale;
   const currencyText = product
     ? new Intl.NumberFormat(catalogLocale, { style: "currency", currency: product.price.currency })
         .formatToParts(0)
@@ -37,13 +39,14 @@ export function productFormValues(product?: Product): ProductFormValues {
           .replace(currencyText ?? "", "")
           .trim()
       : "",
-    currency: product?.price.currency ?? "ARS",
+    currency: product?.price.currency ?? configuration.baseCurrency,
   };
 }
 
 /** Adapta el formulario a los esquemas existentes; no duplica reglas de negocio. */
 export function validateProductForm(
   values: ProductFormValues,
+  catalogLocale: string,
 ): { data: ProductInput; errors?: never } | { data?: never; errors: ProductFormErrors } {
   const t = messages.catalog.errors;
   const errors: ProductFormErrors = {};
@@ -72,7 +75,11 @@ export function validateProductForm(
   return { data: product.data };
 }
 
-export function filterProducts(products: Product[], search: string): Product[] {
+export function filterProducts(
+  products: Product[],
+  search: string,
+  catalogLocale: string,
+): Product[] {
   const query = search.trim().toLocaleLowerCase(catalogLocale);
   return products.filter(
     (product) =>

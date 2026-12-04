@@ -6,6 +6,7 @@ export const testOwnerName = "Dueña de prueba";
 export const testOwnerPin = "001234";
 
 export async function setupOwner(page: Page) {
+  await page.getByLabel(messages.store.name, { exact: true }).fill("Comercio de prueba");
   await page.getByLabel(messages.users.name, { exact: true }).fill(testOwnerName);
   await page.getByLabel(messages.users.pin, { exact: true }).fill(testOwnerPin);
   await page.getByRole("button", { name: messages.users.setup, exact: true }).click();

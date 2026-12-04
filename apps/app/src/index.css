@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "@mostrador-libre/ui/styles.css";
 @import "./showcase.css";
+@import "./ticket/ticket.css";
 @source "../../../packages/ui/src";
 
 @custom-variant dark (&:is(.dark *));
