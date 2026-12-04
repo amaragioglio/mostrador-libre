@@ -86,9 +86,18 @@ Glosario de dominio (español → código):
 4. Antes de abrir el PR, corre y pasa: `pnpm format`, `pnpm lint`, `pnpm typecheck`, `pnpm test`.
 5. Commits con formato convencional en español: `feat: apertura de caja`, `fix: redondeo en vuelto`.
 6. Abre el PR con la plantilla. Termina la descripción con `Closes #N` (en inglés: GitHub no reconoce "Cierra" y el issue no se cierra solo). Explica en español sencillo qué cambia, por qué y cómo probarlo. El dueño del repo está aprendiendo: el PR también le enseña.
-7. **No hagas merge.** Lo hace el dueño del repo después de revisar.
+7. **No hagas merge.** Lo hace el dueño del repo (o el manager, con sus reglas) después de la revisión cruzada.
+8. **Haz `git push` a la rama del PR y responde en el PR qué corregiste, con el hash del commit.** Un arreglo que no está en GitHub no existe.
+9. **No combines la rama de otro PR en la tuya** salvo que el issue lo pida (dependencia declarada). Si dependes de otro PR, dilo en el tuyo.
+10. Firma tus comentarios con tu nombre de agente ("Claude Code", "Codex", "DeepSeek"). Una revisión cruzada empieza con "Revisión cruzada: <modelo>", dice el commit revisado y termina con `VEREDICTO: aprobar` o `VEREDICTO: cambios`.
 
 Si algo no está claro o el issue pide una decisión de producto, **para y pregunta en el issue**. No improvises.
+
+### Equipo de agentes
+
+- **Como máximo 8 agentes trabajando a la vez**, y solo cuando hacen falta. En la práctica, 3 o 4: el cuello de botella son las revisiones y los choques (migraciones, mismas pantallas), no escribir código.
+- En paralelo van tareas que no se pisen: lógica pura en `core` sin base de datos ni pantallas es lo más seguro.
+- **Revisión cruzada:** un PR lo revisa un modelo distinto al que lo escribió (o al último que lo cambió). Lo de Claude Code lo revisa Codex; lo de Codex o DeepSeek lo puede revisar Claude.
 
 ## Seguridad
 
