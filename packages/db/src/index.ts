@@ -57,3 +57,4 @@ export {
 } from "./sales";
 export * as schema from "./schema";
 export { getSetting, setSetting } from "./settings";
+export { createStoreConfiguration, getStoreConfiguration } from "./store-configuration";

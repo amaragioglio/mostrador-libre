@@ -11,23 +11,26 @@ import { Alert, Button, Field } from "@mostrador-libre/ui";
 import { useRef, useState } from "react";
 import { type Resolver, useForm } from "react-hook-form";
 import { messages } from "@/i18n";
+import { useStoreConfiguration } from "../store/StoreConfiguration";
 import { type ProductFormValues, productFormValues, validateProductForm } from "./product-form";
 
-const resolver: Resolver<ProductFormValues> = (values) => {
-  const result = validateProductForm(values);
-  if (result.errors) {
-    return {
-      values: {},
-      errors: Object.fromEntries(
-        Object.entries(result.errors).map(([field, message]) => [
-          field,
-          { type: "validate", message },
-        ]),
-      ),
-    };
-  }
-  return { values, errors: {} };
-};
+const productResolver =
+  (locale: string): Resolver<ProductFormValues> =>
+  (values) => {
+    const result = validateProductForm(values, locale);
+    if (result.errors) {
+      return {
+        values: {},
+        errors: Object.fromEntries(
+          Object.entries(result.errors).map(([field, message]) => [
+            field,
+            { type: "validate", message },
+          ]),
+        ),
+      };
+    }
+    return { values, errors: {} };
+  };
 
 interface ProductEditorProps {
   database: Database;
@@ -44,6 +47,7 @@ export function ProductEditor({
   onDone,
   onCancel,
 }: ProductEditorProps) {
+  const configuration = useStoreConfiguration();
   const t = messages.catalog;
   const [pending, setPending] = useState(false);
   const locked = useRef(false);
@@ -54,7 +58,10 @@ export function ProductEditor({
     handleSubmit,
     setError: setFieldError,
     formState: { errors },
-  } = useForm<ProductFormValues>({ defaultValues: productFormValues(product), resolver });
+  } = useForm<ProductFormValues>({
+    defaultValues: productFormValues(configuration, product),
+    resolver: productResolver(configuration.locale),
+  });
 
   async function mutate(action: "save" | "deactivate", values?: ProductFormValues) {
     if (locked.current || (action === "save" && confirming)) return;
@@ -67,7 +74,7 @@ export function ProductEditor({
         const inactive = await deactivateProduct(database, product.id);
         onDone(inactive, t.deactivated);
       } else if (values) {
-        const result = validateProductForm(values);
+        const result = validateProductForm(values, configuration.locale);
         if (!result.data) return;
         const saved = product
           ? await updateProduct(database, product.id, result.data)

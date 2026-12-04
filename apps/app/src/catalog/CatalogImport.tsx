@@ -8,8 +8,8 @@ import { type Database, importProducts } from "@mostrador-libre/db";
 import { Alert, Button } from "@mostrador-libre/ui";
 import { type ChangeEvent, useRef, useState } from "react";
 import { messages } from "@/i18n";
+import { useStoreConfiguration } from "../store/StoreConfiguration";
 import { decodeCsv } from "./catalog-file";
-import { catalogLocale } from "./product-form";
 
 interface CatalogImportProps {
   database: Database;
@@ -19,6 +19,7 @@ interface CatalogImportProps {
 
 export function CatalogImport({ database, onDone, onCancel }: CatalogImportProps) {
   const t = messages.catalogImport;
+  const { locale: catalogLocale, baseCurrency } = useStoreConfiguration();
   const [result, setResult] = useState<CatalogImportResult>();
   const [fileError, setFileError] = useState<string>();
   const [importError, setImportError] = useState<string>();
@@ -26,7 +27,7 @@ export function CatalogImport({ database, onDone, onCancel }: CatalogImportProps
   const locked = useRef(false);
 
   function downloadTemplate() {
-    const blob = new Blob([catalogTemplateCsv()], { type: "text/csv;charset=utf-8" });
+    const blob = new Blob([catalogTemplateCsv(baseCurrency)], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;

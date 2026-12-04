@@ -2,12 +2,16 @@ import { createDatabase } from "@mostrador-libre/db";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { messages } from "@/i18n";
+import { StoreConfigurationContext } from "../store/StoreConfiguration";
+import { argentinaConfiguration } from "../store/test-fixtures";
 import { CatalogImport } from "./CatalogImport";
 
 describe("pantalla de importar catálogo", () => {
   const database = createDatabase({ select: async () => [], transaction: async () => [] });
   const html = renderToStaticMarkup(
-    <CatalogImport database={database} onDone={() => {}} onCancel={() => {}} />,
+    <StoreConfigurationContext value={argentinaConfiguration}>
+      <CatalogImport database={database} onDone={() => {}} onCancel={() => {}} />
+    </StoreConfigurationContext>,
   );
 
   it("muestra el título, la plantilla y el selector de archivo", () => {

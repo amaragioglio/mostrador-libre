@@ -43,7 +43,7 @@ abrir ni cerrar la transacción (`BEGIN`, `COMMIT`, `SAVEPOINT`...) ni salir del
 - **Ventas** (`sales`, `sale_lines`, `sale_payments`): `saveSale` pasa el carrito y los
   pagos por `closeSale` de `core` y guarda todo en un solo `db.batch`. Cada pago guarda
   su moneda, su tasa y cuánto valió en la moneda de la venta. Una venta **no se borra
-  ni se cambia**: `voidSale` registra quién, cuándo y por qué. La migración 6 agrega
+  ni se cambia**: `voidSale` registra quién, cuándo y por qué. La migración 7 agrega
   triggers que rechazan cualquier otro `UPDATE` o `DELETE` sobre esas tres tablas.
 - Los movimientos de stock de una venta llegan con #37: `SaleStockMovements` es la
   interfaz, y sus sentencias van en el mismo `db.batch` que la venta.
@@ -62,7 +62,7 @@ abrir ni cerrar la transacción (`BEGIN`, `COMMIT`, `SAVEPOINT`...) ni salir del
    transacción, donde `PRAGMA foreign_keys` no tiene efecto. Cuando haya claves
    foráneas, revisa que el `DROP TABLE` no choque con ellas.
 6. drizzle-kit no genera triggers. Si una migración los necesita, se agregan al final del
-   `.sql` generado **antes de publicarlo** (como en `0005_ventas.sql`).
+   `.sql` generado **antes de publicarlo** (como en `0006_ventas.sql`).
 7. Nunca edites una migración ya publicada: sqlx guarda su checksum y la app
    no abriría en las PCs donde ya corrió. Para corregir, crea otra migración.
 8. Suma su checksum en `CHECKSUMS` de `apps/app/src-tauri/src/db/tests.rs`.

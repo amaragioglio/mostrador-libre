@@ -119,7 +119,7 @@ export class SaleAlreadyVoidedError extends Error {
   }
 }
 
-/** Mensaje del trigger `sales_void_once` de la migración 6. */
+/** Mensaje del trigger `sales_void_once` de la migración 7. */
 const ALREADY_VOIDED = "sale_already_voided";
 
 /** Drizzle envuelve el error del driver; Tauri lo entrega como texto. */
@@ -279,7 +279,7 @@ export async function saveSale(
 /**
  * Anula una venta: guarda quién, cuándo y por qué. La venta **no se borra** y sus
  * líneas y pagos quedan como estaban; la base rechaza cualquier otro cambio
- * (triggers de la migración 6). Si hay movimientos de stock (#37), la devolución
+ * (triggers de la migración 7). Si hay movimientos de stock (#37), la devolución
  * va en el mismo `db_transaction` que la anulación.
  *
  * Quién puede anular (permiso `sale.void`) lo decide quien llama, como en el

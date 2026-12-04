@@ -1,4 +1,8 @@
-import { SUPPORTED_CURRENCIES } from "@mostrador-libre/core";
+import {
+  currencyCodeSchema,
+  type StoreConfiguration,
+  SUPPORTED_CURRENCIES,
+} from "@mostrador-libre/core";
 import {
   type Database,
   getExchangeRateForDate,
@@ -8,22 +12,37 @@ import {
 import { Alert, Button, Field } from "@mostrador-libre/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { messages } from "@/i18n";
+import { DailyExchangeRateNotice, type DailyExchangeRateState } from "./DailyExchangeRate";
 import {
   defaultFrom,
   defaultTo,
   type ExchangeRateFormErrors,
-  isToday,
   validateExchangeRateForm,
 } from "./exchange-rate-form";
 
 interface ExchangeRatePanelProps {
   database: Database;
+  configuration?: StoreConfiguration;
+  sticky?: boolean;
+  onStatusChange?(state: DailyExchangeRateState): void;
 }
 
-export function ExchangeRatePanel({ database }: ExchangeRatePanelProps) {
+export function ExchangeRatePanel({
+  database,
+  configuration,
+  sticky = false,
+  onStatusChange,
+}: ExchangeRatePanelProps) {
   const t = messages.exchangeRate;
-  const [from, setFrom] = useState(defaultFrom);
-  const [to, setTo] = useState(defaultTo);
+  const [from, setFrom] = useState(
+    configuration?.secondaryCurrency ? configuration.baseCurrency : defaultFrom,
+  );
+  const [to, setTo] = useState(
+    configuration?.secondaryCurrency ??
+      (configuration?.baseCurrency && configuration.baseCurrency !== defaultFrom
+        ? configuration.baseCurrency
+        : defaultTo),
+  );
   const [rate, setRate] = useState("");
   const [current, setCurrent] = useState<SavedExchangeRate>();
   const [loading, setLoading] = useState(true);
@@ -57,12 +76,18 @@ export function ExchangeRatePanel({ database }: ExchangeRatePanelProps) {
 
   useEffect(() => {
     load();
+    const timer = window.setInterval(load, 60_000);
+    window.addEventListener("focus", load);
     return () => {
       latest.current++;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", load);
     };
   }, [load]);
 
-  const todayLoaded = current ? isToday(current.exchangeRate.effectiveAt) : false;
+  useEffect(() => {
+    onStatusChange?.({ loading, error: loadError, current });
+  }, [loading, loadError, current, onStatusChange]);
 
   async function save() {
     if (locked.current) return;
@@ -91,76 +116,70 @@ export function ExchangeRatePanel({ database }: ExchangeRatePanelProps) {
   }
 
   return (
-    <section className="showcase-panel" aria-labelledby="exchange-rate-title">
+    <section
+      className={sticky ? "showcase-panel store-rate-sticky" : "showcase-panel"}
+      aria-labelledby="exchange-rate-title"
+    >
       <h2 id="exchange-rate-title">{t.title}</h2>
-      <p className="showcase-description">{t.description}</p>
-      {feedback && <Alert tone="success" title={feedback} />}
+      {!sticky && <p className="showcase-description">{t.description}</p>}
+      {feedback && !sticky && <Alert tone="success" title={feedback} />}
       {saveError && <Alert tone="danger" title={saveError} />}
-      {loading ? (
-        <p role="status">{t.loading}</p>
-      ) : loadError ? (
-        <>
-          <Alert tone="danger" title={t.errors.load} />
-          <Button variant="outline" onClick={load}>
-            {t.retry}
-          </Button>
-        </>
-      ) : todayLoaded && current ? (
-        <Alert tone="success" title={t.current}>
-          <p>
-            1 {current.exchangeRate.from} = {current.exchangeRate.rate} {current.exchangeRate.to}
-          </p>
-        </Alert>
-      ) : (
-        <Alert tone="warning" title={t.notLoaded} />
+      <DailyExchangeRateNotice state={{ loading, error: loadError, current }} />
+      {loadError && (
+        <Button variant="outline" onClick={load}>
+          {t.retry}
+        </Button>
       )}
-      <div className="grid gap-6">
-        <div className="grid grid-cols-2 gap-4">
-          <div className="ml-field">
-            <label htmlFor="exchange-rate-from">{t.from}</label>
-            <select
-              id="exchange-rate-from"
-              value={from}
-              onChange={(event) => setFrom(event.target.value)}
-              className="min-h-14 rounded-sm border border-input bg-background p-3 text-foreground"
-            >
-              {SUPPORTED_CURRENCIES.map((currency) => (
-                <option key={currency} value={currency}>
-                  {currency}
-                </option>
-              ))}
-            </select>
+      <details open={sticky ? undefined : true}>
+        <summary>{messages.store.configureRate}</summary>
+        <div className="grid gap-6">
+          <div className="grid grid-cols-2 gap-4">
+            <div className="ml-field">
+              <label htmlFor="exchange-rate-from">{t.from}</label>
+              <select
+                id="exchange-rate-from"
+                value={from}
+                onChange={(event) => setFrom(currencyCodeSchema.parse(event.target.value))}
+                className="min-h-14 rounded-sm border border-input bg-background p-3 text-foreground"
+              >
+                {SUPPORTED_CURRENCIES.map((currency) => (
+                  <option key={currency} value={currency}>
+                    {currency}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="ml-field">
+              <label htmlFor="exchange-rate-to">{t.to}</label>
+              <select
+                id="exchange-rate-to"
+                value={to}
+                onChange={(event) => setTo(currencyCodeSchema.parse(event.target.value))}
+                className="min-h-14 rounded-sm border border-input bg-background p-3 text-foreground"
+              >
+                {SUPPORTED_CURRENCIES.map((currency) => (
+                  <option key={currency} value={currency}>
+                    {currency}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
-          <div className="ml-field">
-            <label htmlFor="exchange-rate-to">{t.to}</label>
-            <select
-              id="exchange-rate-to"
-              value={to}
-              onChange={(event) => setTo(event.target.value)}
-              className="min-h-14 rounded-sm border border-input bg-background p-3 text-foreground"
-            >
-              {SUPPORTED_CURRENCIES.map((currency) => (
-                <option key={currency} value={currency}>
-                  {currency}
-                </option>
-              ))}
-            </select>
+          <Field
+            label={t.rate}
+            hint={t.rateHint}
+            inputMode="decimal"
+            value={rate}
+            onChange={(event) => setRate(event.target.value)}
+            error={errors.rate ?? ""}
+          />
+          <div className="showcase-button-row">
+            <Button type="button" disabled={pending} onClick={save}>
+              {pending ? t.saving : t.save}
+            </Button>
           </div>
         </div>
-        <Field
-          label={t.rate}
-          hint={t.rateHint}
-          inputMode="decimal"
-          value={rate}
-          onChange={(event) => setRate(event.target.value)}
-          error={errors.rate ?? ""}
-        />
-        <div className="showcase-button-row">
-          <Button type="button" disabled={pending} onClick={save}>
-            {pending ? t.saving : t.save}
-          </Button>
-        </div>
-      </div>
+      </details>
     </section>
   );
 }

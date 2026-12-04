@@ -239,3 +239,23 @@
     flex-direction: column;
   }
 }
+.store-rate-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  margin-bottom: var(--space-4);
+  background: var(--surface);
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
+.store-rate-sticky h2 {
+  margin-bottom: var(--space-2);
+}
+
+.store-rate-dialog {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+}

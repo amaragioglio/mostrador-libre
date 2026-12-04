@@ -101,11 +101,17 @@ const MIGRATIONS: &[MigrationSpec] = &[
     ),
     (
         6,
+        "configuracion_del_comercio",
+        include_str!("../../../../packages/db/drizzle/0005_configuracion_del_comercio.sql"),
+    ),
+    (
+        7,
         "ventas",
-        include_str!("../../../../packages/db/drizzle/0005_ventas.sql"),
+        include_str!("../../../../packages/db/drizzle/0006_ventas.sql"),
     ),
 ];
 
+#[derive(Debug)]
 struct MigrationList(&'static [MigrationSpec]);
 
 type MigrationsFuture = std::pin::Pin<

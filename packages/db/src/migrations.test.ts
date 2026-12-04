@@ -72,6 +72,7 @@ describe("migraciones", () => {
       "sale_payments",
       "sales",
       "settings",
+      "store_configuration",
       "users",
     ]);
   });
@@ -245,8 +246,11 @@ describe("migraciones", () => {
       const sqlite = new DatabaseSync(":memory:");
       try {
         const all = migrations();
-        const last = all[all.length - 1];
-        for (const migration of all.slice(0, -1)) sqlite.exec(migration.sql);
+        const rateMigrationIndex = all.findIndex(
+          (migration) => migration.tag === "0004_tasa_del_dia",
+        );
+        const last = all[rateMigrationIndex];
+        for (const migration of all.slice(0, rateMigrationIndex)) sqlite.exec(migration.sql);
         insertProduct(sqlite, { barcode: "'7790070012345'" });
         sqlite.exec(last?.sql ?? "");
         expect(
