@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { money } from "../money/money";
 import { quantity, wholeQuantity } from "../money/quantity";
-import { addLine, cartSchema, cartTotal, changeLineQuantity, emptyCart, removeLine } from "./cart";
+import {
+  addLine,
+  cartSchema,
+  cartTotal,
+  changeLineQuantity,
+  emptyCart,
+  lineTotal,
+  removeLine,
+} from "./cart";
 
 const tomato = {
   id: "p-tomato",
@@ -68,6 +76,39 @@ describe("carrito", () => {
       quantity: wholeQuantity(1, "unit"),
     });
     expect(both.lines.map((line) => line.unitPrice.minor)).toEqual([250, 300]);
+  });
+
+  it("respeta un total fijo (etiqueta de balanza con importe)", () => {
+    // La etiqueta fija el total: el precio sigue siendo el del catálogo, pero
+    // el importe de la línea es exactamente el de la etiqueta.
+    const cart = addLine(emptyCart("USD"), {
+      id: "l1",
+      product: soda,
+      quantity: wholeQuantity(1, "unit"),
+      fixedTotal: money(1250, "USD"),
+    });
+    expect(cart.lines[0]?.unitPrice).toEqual(money(250, "USD"));
+    expect(cart.lines[0] && lineTotal(cart.lines[0])).toEqual(money(1250, "USD"));
+    expect(cartTotal(cart)).toEqual(money(1250, "USD"));
+  });
+
+  it("rechaza un total fijo en otra moneda o negativo", () => {
+    expect(() =>
+      addLine(emptyCart("USD"), {
+        id: "x",
+        product: soda,
+        quantity: wholeQuantity(1, "unit"),
+        fixedTotal: money(1250, "VES"),
+      }),
+    ).toThrow(expect.objectContaining({ code: "CURRENCY_MISMATCH" }));
+    expect(() =>
+      addLine(emptyCart("USD"), {
+        id: "x",
+        product: soda,
+        quantity: wholeQuantity(1, "unit"),
+        fixedTotal: money(-1, "USD"),
+      }),
+    ).toThrow(expect.objectContaining({ code: "INVALID_PRICE" }));
   });
 
   it("es inmutable: cada cambio devuelve un carrito nuevo", () => {

@@ -172,6 +172,10 @@ export const es = {
       search:
         "Escribe un nombre o código. Para varias unidades usa 3*código con un entero positivo.",
       match: "No hay un producto único. Revisa el código o elige un resultado.",
+      scale: "La etiqueta de balanza no se pudo leer. Verifica el código o el dígito de control.",
+      scaleWeightUnit: "Este producto no se vende por peso. La etiqueta de balanza no aplica.",
+      scalePrice:
+        "Este producto no tiene precio por kg. No se puede calcular el peso de la etiqueta.",
       quantity: "Escribe una cantidad mayor que cero con hasta 3 decimales.",
       currency: "Este producto tiene otra moneda. Usa productos en la moneda del carrito.",
       add: "No se pudo actualizar el carrito. Revisa la cantidad; tus productos siguen aquí.",

@@ -58,6 +58,19 @@ export function multiplyByQuantity(unitPrice: Money, qty: Quantity): Money {
   return money(toSafeInteger(total), unitPrice.currency);
 }
 
+/**
+ * Cantidad en milésimas que corresponde a un importe a un precio por unidad.
+ * Es la inversa de `multiplyByQuantity`: `amountToMilli($1.251, $3.680/kg)`
+ * devuelve 340 milésimas (0,340 kg), redondeando la mitad alejándose de cero.
+ * El precio debe ser mayor que cero; si no, la división lanza.
+ */
+export function amountToMilli(amount: Money, unitPrice: Money): number {
+  assertSameCurrency(amount, unitPrice);
+  return toSafeInteger(
+    divideRounded(BigInt(amount.minor) * BigInt(MILLI_PER_UNIT), BigInt(unitPrice.minor)),
+  );
+}
+
 export function compare(a: Money, b: Money): -1 | 0 | 1 {
   assertSameCurrency(a, b);
   return a.minor === b.minor ? 0 : a.minor < b.minor ? -1 : 1;

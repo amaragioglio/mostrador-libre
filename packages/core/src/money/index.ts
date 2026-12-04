@@ -22,6 +22,7 @@ export {
 } from "./locale";
 export {
   add,
+  amountToMilli,
   compare,
   equals,
   isNegative,
