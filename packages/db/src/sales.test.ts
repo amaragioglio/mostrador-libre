@@ -513,7 +513,7 @@ describe("la base no deja borrar ni reescribir ventas (regla 6)", () => {
   it.each([
     [
       "REPLACE de líneas por id",
-      "INSERT OR REPLACE INTO sale_lines SELECT id, sale_id, position, product_id, product_name, quantity_milli, unit, 1, 1, created_at FROM sale_lines",
+      "INSERT OR REPLACE INTO sale_lines SELECT id, sale_id, position, product_id, product_name, quantity_milli, unit, 1, 1, NULL, created_at FROM sale_lines",
       /línea de venta no se reemplaza/,
     ],
     [
@@ -528,7 +528,7 @@ describe("la base no deja borrar ni reescribir ventas (regla 6)", () => {
     ],
     [
       "REPLACE de una línea por (venta, posición) con otro id",
-      "INSERT OR REPLACE INTO sale_lines SELECT 'otra-' || id, sale_id, position, product_id, product_name, quantity_milli, unit, 1, 1, created_at FROM sale_lines",
+      "INSERT OR REPLACE INTO sale_lines SELECT 'otra-' || id, sale_id, position, product_id, product_name, quantity_milli, unit, 1, 1, NULL, created_at FROM sale_lines",
       /línea de venta no se reemplaza/,
     ],
     [
@@ -639,6 +639,101 @@ describe("una tasa guardada lleva sus cuatro columnas (CHECK)", () => {
   it.each(missing)("un vuelto sin %s se rechaza", (_column, r) => {
     expect(() => t.sqlite.exec(changeSale("incompleta", r))).toThrow(/sales_change_rate_is_valid/);
     expect(count("sales")).toBe(1);
+  });
+});
+
+// Revisión de Codex en #59 (segunda): igual que con las tasas, `change_currency
+// in (...)` con NULL daba NULL y el CHECK dejaba pasar un vuelto sin moneda, que
+// después la lectura descartaba.
+describe("el vuelto lleva importe y moneda juntos (CHECK)", () => {
+  function sale(id: string, changeMinor: string, changeCurrency: string) {
+    return `INSERT INTO sales (id, sale_date, currency, total_minor, paid_minor, change_minor, change_currency, sold_by, created_at, updated_at)
+      VALUES ('${id}', '2026-12-04', 'USD', 500, 600, ${changeMinor}, ${changeCurrency}, '${CASHIER}', 0, 0)`;
+  }
+
+  it("rechaza un importe sin moneda", () => {
+    expect(() => t.sqlite.exec(sale("sin-moneda", "100", "NULL"))).toThrow(/sales_change_is_valid/);
+    expect(count("sales")).toBe(0);
+  });
+
+  it("rechaza una moneda sin importe", () => {
+    expect(() => t.sqlite.exec(sale("sin-importe", "NULL", "'USD'"))).toThrow(
+      /sales_change_is_valid/,
+    );
+    expect(count("sales")).toBe(0);
+  });
+
+  it("acepta vuelto con importe y moneda, y sin vuelto", async () => {
+    t.sqlite.exec(sale("con-vuelto", "100", "'USD'"));
+    t.sqlite.exec(sale("justo", "NULL", "NULL"));
+    expect((await getSale(t.db, "con-vuelto"))?.sale.change).toEqual({
+      amount: { minor: 100, currency: "USD" },
+      exchangeRate: null,
+    });
+    expect((await getSale(t.db, "justo"))?.sale.change).toBeNull();
+  });
+});
+
+// Comentario del manager en #59: una etiqueta de balanza con importe (#62) cobra
+// un total fijo. Si no se guarda, al leer se recalcula precio × peso.
+describe("total fijo de una línea (fixed_total_minor)", () => {
+  /** 0,625 kg de queso a 8,00 son 5,00, pero la etiqueta dice 4,99. */
+  function labelSale(): SaleInput {
+    const base = cart();
+    const [first, second] = base.lines;
+    if (!first || !second) throw new Error("carrito de prueba incompleto");
+    return {
+      cart: {
+        ...base,
+        lines: [first, { ...second, fixedTotal: { minor: 499, currency: "USD" } }],
+      },
+      payments: [{ method: "cash", amount: { minor: 999, currency: "USD" } }],
+    };
+  }
+
+  it("se guarda y la lectura lo reconstruye, sin recalcular precio × peso", async () => {
+    const saved = await saveSale(t.db, labelSale(), { soldBy: CASHIER }, morning);
+    expect(saved.sale.total).toEqual({ minor: 999, currency: "USD" });
+
+    expect(
+      t.sqlite
+        .prepare(
+          "SELECT position, line_total_minor, fixed_total_minor FROM sale_lines ORDER BY position",
+        )
+        .all(),
+    ).toEqual([
+      { position: 0, line_total_minor: 500, fixed_total_minor: null },
+      { position: 1, line_total_minor: 499, fixed_total_minor: 499 },
+    ]);
+
+    const read = await getSale(t.db, saved.id);
+    expect(read).toEqual(saved);
+    expect(read?.sale.lines[1]?.fixedTotal).toEqual({ minor: 499, currency: "USD" });
+    expect(read?.sale.lines[0]).not.toHaveProperty("fixedTotal");
+  });
+
+  it("una línea sin total fijo guarda NULL", async () => {
+    await saveSale(t.db, exactSale(), { soldBy: CASHIER }, morning);
+    expect(t.sqlite.prepare("SELECT fixed_total_minor FROM sale_lines").all()).toEqual([
+      { fixed_total_minor: null },
+      { fixed_total_minor: null },
+    ]);
+  });
+
+  it.each([
+    ["negativo", "-1, 0"],
+    ["con decimales", "4.99, 5"],
+    ["distinto del importe de la línea", "499, 500"],
+  ])("la base rechaza un total fijo %s", async (_name, values) => {
+    const saleId = (await saveSale(t.db, exactSale(), { soldBy: CASHIER }, morning)).id;
+    const [fixed, total] = values.split(", ");
+    expect(() =>
+      t.sqlite.exec(
+        `INSERT INTO sale_lines (id, sale_id, position, product_id, product_name, quantity_milli, unit, unit_price_minor, line_total_minor, fixed_total_minor, created_at)
+         VALUES ('x', '${saleId}', 9, '${cheese.id}', 'Queso', 625, 'kg', 800, ${total}, ${fixed}, 0)`,
+      ),
+    ).toThrow(/sale_lines_fixed_total_is_valid/);
+    expect(count("sale_lines")).toBe(2);
   });
 });
 

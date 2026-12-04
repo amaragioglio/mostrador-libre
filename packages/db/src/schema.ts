@@ -343,7 +343,9 @@ export const sales = sqliteTable(
     check(
       "sales_change_is_valid",
       sql`(${col(table.changeMinor)} is null and ${col(table.changeCurrency)} is null)
-        or (${safeIntegerCheck(table.changeMinor, 1)} and ${col(table.changeCurrency)} in (${currencyList}))`,
+        or (${safeIntegerCheck(table.changeMinor, 1)}
+          and ${col(table.changeCurrency)} is not null
+          and ${col(table.changeCurrency)} in (${currencyList}))`,
     ),
     check(
       "sales_change_rate_is_valid",
@@ -387,6 +389,13 @@ export const saleLines = sqliteTable(
     unitPriceMinor: integer("unit_price_minor").notNull(),
     /** Importe de la línea ya redondeado al centavo. */
     lineTotalMinor: integer("line_total_minor").notNull(),
+    /**
+     * Total fijo de una etiqueta de balanza con importe (`CartLine.fixedTotal`), en
+     * la moneda de la venta. Null si la línea se cobró como precio × cantidad.
+     * Sin esto, al leer la venta se recalcularía precio × peso y podría no
+     * coincidir con lo cobrado.
+     */
+    fixedTotalMinor: integer("fixed_total_minor"),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   },
   (table) => [
@@ -400,6 +409,12 @@ export const saleLines = sqliteTable(
     check("sale_lines_unit_is_known", sql`${col(table.unit)} in (${saleUnitList})`),
     check("sale_lines_unit_price_is_cents", safeIntegerCheck(table.unitPriceMinor, 0)),
     check("sale_lines_total_is_cents", safeIntegerCheck(table.lineTotalMinor, 0)),
+    check(
+      "sale_lines_fixed_total_is_valid",
+      sql`${col(table.fixedTotalMinor)} is null
+        or (${safeIntegerCheck(table.fixedTotalMinor, 0)}
+          and ${col(table.fixedTotalMinor)} = ${col(table.lineTotalMinor)})`,
+    ),
     check("sale_lines_created_at_is_integer", sql`typeof(${col(table.createdAt)}) = 'integer'`),
   ],
 );

@@ -235,6 +235,7 @@ export async function saveSale(
       unit: line.quantity.unit,
       unitPriceMinor: line.unitPrice.minor,
       lineTotalMinor: lineTotal(line).minor,
+      fixedTotalMinor: line.fixedTotal?.minor ?? null,
       createdAt: now,
     }),
   );
@@ -339,6 +340,9 @@ function toSavedSale(
       productName: line.productName,
       quantity: { milli: line.quantityMilli, unit: line.unit },
       unitPrice: { minor: line.unitPriceMinor, currency: row.currency },
+      ...(line.fixedTotalMinor === null
+        ? {}
+        : { fixedTotal: { minor: line.fixedTotalMinor, currency: row.currency } }),
     })),
   });
   const payments: Payment[] = paymentRows.map((p) =>

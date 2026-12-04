@@ -267,7 +267,7 @@ fn a_saved_sale_cannot_be_rewritten_with_replace_or_upsert() {
 
         for sql in [
             // Por clave primaria.
-            "insert or replace into sale_lines select id, sale_id, position, product_id, product_name, quantity_milli, unit, 1, 1, created_at from sale_lines",
+            "insert or replace into sale_lines select id, sale_id, position, product_id, product_name, quantity_milli, unit, 1, 1, null, created_at from sale_lines",
             "replace into sale_payments select id, sale_id, position, method, 1, currency, rate_from, rate_to, rate, rate_effective_at, 1, created_at from sale_payments",
             "insert or replace into sales (id, sale_date, currency, total_minor, paid_minor, sold_by, created_at, updated_at) values ('s1', '2026-12-02', 'USD', 1, 1, 'u1', 1000, 1000)",
             // Por el índice único (venta, posición), con otro id.
@@ -550,7 +550,7 @@ const CHECKSUMS: &[(i64, &str)] = &[
     (4, "A96B5E60A3F957C76B07999F593B81972EDF363512BB0F2F164BEEF4923E6426574FC7797C7331C307FE5DE0205BE26A"),
     (5, "024DA9F32C3651776E0219CC0B9C1F929C6AECF489D8AE2589A553A8CB60DFE807126D2A2306D7683BF1F46884E6CF38"),
     (6, "FF005D933A29A45077EE13C9A5DEC5D7C23130D7A638D770F31B0E51479C40D266DFB64EF8ADD6DDE73C9EE851FBD854"),
-    (7, "DD41656D4E213C54CC016C4A3CFB12D741E7F12A6BFD92E24DCE55DBBBC0D146959904B3F188E11232C041478D63C64C"),
+    (7, "62F1948374B99848A99919E2DF2CC8C9881D56AA334406F3FED6364C2A01830440C8C9385FEDD5CFBC9605C4E82485BD"),
 ];
 
 #[test]

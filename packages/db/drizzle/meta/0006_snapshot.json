@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "16377275-3d2a-4fb7-a2b8-3dea155f89a6",
+  "id": "1dbdce15-1cb0-4b90-a4ed-2f032e4bba87",
   "prevId": "4880c84a-6cb1-4d84-b75c-4a356ff469b1",
   "tables": {
     "exchange_rates": {
@@ -275,6 +275,13 @@
           "notNull": true,
           "autoincrement": false
         },
+        "fixed_total_minor": {
+          "name": "fixed_total_minor",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "integer",
@@ -347,6 +354,10 @@
         "sale_lines_total_is_cents": {
           "name": "sale_lines_total_is_cents",
           "value": "typeof(\"line_total_minor\") = 'integer' and \"line_total_minor\" between 0 and 9007199254740991"
+        },
+        "sale_lines_fixed_total_is_valid": {
+          "name": "sale_lines_fixed_total_is_valid",
+          "value": "\"fixed_total_minor\" is null\n        or (typeof(\"fixed_total_minor\") = 'integer' and \"fixed_total_minor\" between 0 and 9007199254740991\n          and \"fixed_total_minor\" = \"line_total_minor\")"
         },
         "sale_lines_created_at_is_integer": {
           "name": "sale_lines_created_at_is_integer",
@@ -682,7 +693,7 @@
         },
         "sales_change_is_valid": {
           "name": "sales_change_is_valid",
-          "value": "(\"change_minor\" is null and \"change_currency\" is null)\n        or (typeof(\"change_minor\") = 'integer' and \"change_minor\" between 1 and 9007199254740991 and \"change_currency\" in ('ARS', 'BOB', 'BRL', 'CLP', 'COP', 'CRC', 'DOP', 'EUR', 'GTQ', 'HNL', 'MXN', 'NIO', 'PAB', 'PEN', 'PYG', 'USD', 'UYU', 'VES'))"
+          "value": "(\"change_minor\" is null and \"change_currency\" is null)\n        or (typeof(\"change_minor\") = 'integer' and \"change_minor\" between 1 and 9007199254740991\n          and \"change_currency\" is not null\n          and \"change_currency\" in ('ARS', 'BOB', 'BRL', 'CLP', 'COP', 'CRC', 'DOP', 'EUR', 'GTQ', 'HNL', 'MXN', 'NIO', 'PAB', 'PEN', 'PYG', 'USD', 'UYU', 'VES'))"
         },
         "sales_change_rate_is_valid": {
           "name": "sales_change_rate_is_valid",

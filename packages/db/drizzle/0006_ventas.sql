@@ -8,6 +8,7 @@ CREATE TABLE `sale_lines` (
 	`unit` text NOT NULL,
 	`unit_price_minor` integer NOT NULL,
 	`line_total_minor` integer NOT NULL,
+	`fixed_total_minor` integer,
 	`created_at` integer NOT NULL,
 	FOREIGN KEY (`sale_id`) REFERENCES `sales`(`id`) ON UPDATE no action ON DELETE no action,
 	FOREIGN KEY (`product_id`) REFERENCES `products`(`id`) ON UPDATE no action ON DELETE no action,
@@ -17,6 +18,9 @@ CREATE TABLE `sale_lines` (
 	CONSTRAINT "sale_lines_unit_is_known" CHECK("unit" in ('unit', 'kg', 'l')),
 	CONSTRAINT "sale_lines_unit_price_is_cents" CHECK(typeof("unit_price_minor") = 'integer' and "unit_price_minor" between 0 and 9007199254740991),
 	CONSTRAINT "sale_lines_total_is_cents" CHECK(typeof("line_total_minor") = 'integer' and "line_total_minor" between 0 and 9007199254740991),
+	CONSTRAINT "sale_lines_fixed_total_is_valid" CHECK("fixed_total_minor" is null
+        or (typeof("fixed_total_minor") = 'integer' and "fixed_total_minor" between 0 and 9007199254740991
+          and "fixed_total_minor" = "line_total_minor")),
 	CONSTRAINT "sale_lines_created_at_is_integer" CHECK(typeof("created_at") = 'integer')
 );
 --> statement-breakpoint
@@ -84,7 +88,9 @@ CREATE TABLE `sales` (
 	CONSTRAINT "sales_total_minor_is_cents" CHECK(typeof("total_minor") = 'integer' and "total_minor" between 0 and 9007199254740991),
 	CONSTRAINT "sales_paid_covers_total" CHECK(typeof("paid_minor") = 'integer' and "paid_minor" between 0 and 9007199254740991 and "paid_minor" >= "total_minor"),
 	CONSTRAINT "sales_change_is_valid" CHECK(("change_minor" is null and "change_currency" is null)
-        or (typeof("change_minor") = 'integer' and "change_minor" between 1 and 9007199254740991 and "change_currency" in ('ARS', 'BOB', 'BRL', 'CLP', 'COP', 'CRC', 'DOP', 'EUR', 'GTQ', 'HNL', 'MXN', 'NIO', 'PAB', 'PEN', 'PYG', 'USD', 'UYU', 'VES'))),
+        or (typeof("change_minor") = 'integer' and "change_minor" between 1 and 9007199254740991
+          and "change_currency" is not null
+          and "change_currency" in ('ARS', 'BOB', 'BRL', 'CLP', 'COP', 'CRC', 'DOP', 'EUR', 'GTQ', 'HNL', 'MXN', 'NIO', 'PAB', 'PEN', 'PYG', 'USD', 'UYU', 'VES'))),
 	CONSTRAINT "sales_change_rate_is_valid" CHECK((("change_rate_from" is null and "change_rate_to" is null and "change_rate" is null and "change_rate_effective_at" is null)
         or ("change_rate_from" is not null and "change_rate_to" is not null
           and "change_rate" is not null and "change_rate_effective_at" is not null
