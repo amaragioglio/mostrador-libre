@@ -1,5 +1,6 @@
 import {
   addLine,
+  addScaleLine,
   type Cart,
   type CartLine,
   cartTotal,
@@ -8,15 +9,13 @@ import {
   formatMoney,
   formatQuantityValue,
   lineTotal,
-  type Money,
-  money,
   PAYMENT_METHODS,
   type PaymentMethod,
   type Product,
   type Quantity,
   removeLine,
+  SaleError,
   type ScaleBarcode,
-  wholeQuantity,
 } from "@mostrador-libre/core";
 import { type Database, listActiveProducts, uuidv7 } from "@mostrador-libre/db";
 import { Alert, Button, Field, ProductCard } from "@mostrador-libre/ui";
@@ -91,13 +90,12 @@ export function SaleScreen({ database, active }: { database: Database; active: b
     return () => window.removeEventListener("keydown", key);
   }, [active, cart, dialog, quantityTarget, focusSearch]);
 
-  function add(product: Product, quantity: Quantity, unitPrice?: Money) {
+  function add(product: Product, quantity: Quantity) {
     try {
       const next = addLine(cart.lines.length ? cart : emptyCart(product.price.currency), {
         id: uuidv7(),
         product,
         quantity,
-        ...(unitPrice ? { unitPrice } : {}),
       });
       cartTotal(next); // Detecta desbordes antes de reemplazar el carrito válido.
       setCart(next);
@@ -109,23 +107,34 @@ export function SaleScreen({ database, active }: { database: Database; active: b
     }
     focusSearch();
   }
-  function addScaleLine(product: Product, scale: ScaleBarcode) {
+  function applyScaleLine(product: Product, scale: ScaleBarcode) {
     setError(undefined);
     if (cart.lines.length && cart.currency !== product.price.currency) {
       setError(t.errors.currency);
       focusSearch();
       return;
     }
-    if (scale.kind === "weight") {
-      add(product, scale.weight);
-      return;
+    try {
+      const next = addScaleLine(cart.lines.length ? cart : emptyCart(product.price.currency), {
+        id: uuidv7(),
+        product,
+        scale,
+      });
+      cartTotal(next); // Detecta desbordes antes de reemplazar el carrito válido.
+      setCart(next);
+      setQuery("");
+      setQuantityTarget(undefined);
+    } catch (error) {
+      setError(scaleError(error));
     }
-    // La etiqueta fija el total: una unidad al importe leído, sin usar el precio del catálogo.
-    add(
-      product,
-      wholeQuantity(1, product.saleUnit),
-      money(scale.amountMinor, product.price.currency),
-    );
+    focusSearch();
+  }
+  function scaleError(error: unknown): string {
+    if (error instanceof SaleError) {
+      if (error.code === "SCALE_WEIGHT_UNIT_MISMATCH") return t.errors.scaleWeightUnit;
+      if (error.code === "SCALE_AMOUNT_NO_PRICE") return t.errors.scalePrice;
+    }
+    return t.errors.add;
   }
   function choose(product: Product, quantity: Quantity) {
     setError(undefined);
@@ -143,7 +152,7 @@ export function SaleScreen({ database, active }: { database: Database; active: b
   function submitSearch() {
     const scaleResult = resolveScaleSale(products ?? [], query);
     if (scaleResult.status === "ok") {
-      addScaleLine(scaleResult.product, scaleResult.scale);
+      applyScaleLine(scaleResult.product, scaleResult.scale);
       return;
     }
     if (scaleResult.status === "invalid") {

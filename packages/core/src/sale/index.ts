@@ -27,3 +27,4 @@ export {
   rateLinks,
 } from "./payment";
 export { type Change, type CloseSaleOptions, closeSale, type Sale } from "./sale";
+export { type AddScaleLineInput, addScaleLine } from "./scale-line";

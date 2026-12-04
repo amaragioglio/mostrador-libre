@@ -15,7 +15,9 @@ export type SaleErrorCode =
   | "RATE_MISMATCH"
   | "EMPTY_CART"
   | "INSUFFICIENT_PAYMENT"
-  | "CHANGE_WITHOUT_CASH";
+  | "CHANGE_WITHOUT_CASH"
+  | "SCALE_WEIGHT_UNIT_MISMATCH"
+  | "SCALE_AMOUNT_NO_PRICE";
 
 export class SaleError extends Error {
   readonly code: SaleErrorCode;
