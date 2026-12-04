@@ -44,7 +44,7 @@ abrir ni cerrar la transacción (`BEGIN`, `COMMIT`, `SAVEPOINT`...) ni salir del
   pagos por `closeSale` de `core` y guarda todo en un solo `db.batch`. Cada pago guarda
   su moneda, su tasa y cuánto valió en la moneda de la venta. Una venta **no se borra
   ni se cambia**: `voidSale` registra quién, cuándo y por qué. La migración 7 agrega
-  triggers que rechazan cualquier otro `UPDATE` o `DELETE` sobre esas tres tablas.
+  triggers que rechazan cualquier otro `UPDATE`, `DELETE` o `REPLACE` sobre esas tres tablas.
 - Los movimientos de stock de una venta llegan con #37: `SaleStockMovements` es la
   interfaz, y sus sentencias van en el mismo `db.batch` que la venta.
 - Las monedas válidas en la base son las de `SUPPORTED_CURRENCIES` de `core` (CHECK).

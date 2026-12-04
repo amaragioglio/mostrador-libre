@@ -283,6 +283,10 @@ const isoDateTimeCheck = (column: AnySQLiteColumn) =>
 /**
  * Una tasa guardada son cuatro columnas que van juntas: o están todas o ninguna,
  * une dos monedas distintas y cada una tiene su formato.
+ *
+ * Cada columna se exige `is not null` de forma explícita: con una ausente, la
+ * comparación daría NULL en vez de falso y SQLite toma un CHECK en NULL como
+ * válido.
  */
 const rateColumnsCheck = (
   from: AnySQLiteColumn,
@@ -291,7 +295,9 @@ const rateColumnsCheck = (
   effectiveAt: AnySQLiteColumn,
 ) =>
   sql`(${col(from)} is null and ${col(to)} is null and ${col(rate)} is null and ${col(effectiveAt)} is null)
-        or (${col(from)} in (${currencyList}) and ${col(to)} in (${currencyList})
+        or (${col(from)} is not null and ${col(to)} is not null
+          and ${col(rate)} is not null and ${col(effectiveAt)} is not null
+          and ${col(from)} in (${currencyList}) and ${col(to)} in (${currencyList})
           and ${col(from)} != ${col(to)}
           and ${decimalTextCheck(rate)}
           and ${isoDateTimeCheck(effectiveAt)})`;

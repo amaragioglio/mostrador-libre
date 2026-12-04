@@ -40,7 +40,9 @@ CREATE TABLE `sale_payments` (
 	CONSTRAINT "sale_payments_amount_is_cents" CHECK(typeof("amount_minor") = 'integer' and "amount_minor" between 1 and 9007199254740991),
 	CONSTRAINT "sale_payments_currency_is_supported" CHECK("currency" in ('ARS', 'BOB', 'BRL', 'CLP', 'COP', 'CRC', 'DOP', 'EUR', 'GTQ', 'HNL', 'MXN', 'NIO', 'PAB', 'PEN', 'PYG', 'USD', 'UYU', 'VES')),
 	CONSTRAINT "sale_payments_rate_is_valid" CHECK((("rate_from" is null and "rate_to" is null and "rate" is null and "rate_effective_at" is null)
-        or ("rate_from" in ('ARS', 'BOB', 'BRL', 'CLP', 'COP', 'CRC', 'DOP', 'EUR', 'GTQ', 'HNL', 'MXN', 'NIO', 'PAB', 'PEN', 'PYG', 'USD', 'UYU', 'VES') and "rate_to" in ('ARS', 'BOB', 'BRL', 'CLP', 'COP', 'CRC', 'DOP', 'EUR', 'GTQ', 'HNL', 'MXN', 'NIO', 'PAB', 'PEN', 'PYG', 'USD', 'UYU', 'VES')
+        or ("rate_from" is not null and "rate_to" is not null
+          and "rate" is not null and "rate_effective_at" is not null
+          and "rate_from" in ('ARS', 'BOB', 'BRL', 'CLP', 'COP', 'CRC', 'DOP', 'EUR', 'GTQ', 'HNL', 'MXN', 'NIO', 'PAB', 'PEN', 'PYG', 'USD', 'UYU', 'VES') and "rate_to" in ('ARS', 'BOB', 'BRL', 'CLP', 'COP', 'CRC', 'DOP', 'EUR', 'GTQ', 'HNL', 'MXN', 'NIO', 'PAB', 'PEN', 'PYG', 'USD', 'UYU', 'VES')
           and "rate_from" != "rate_to"
           and typeof("rate") = 'text'
         and length("rate") > 0
@@ -84,7 +86,9 @@ CREATE TABLE `sales` (
 	CONSTRAINT "sales_change_is_valid" CHECK(("change_minor" is null and "change_currency" is null)
         or (typeof("change_minor") = 'integer' and "change_minor" between 1 and 9007199254740991 and "change_currency" in ('ARS', 'BOB', 'BRL', 'CLP', 'COP', 'CRC', 'DOP', 'EUR', 'GTQ', 'HNL', 'MXN', 'NIO', 'PAB', 'PEN', 'PYG', 'USD', 'UYU', 'VES'))),
 	CONSTRAINT "sales_change_rate_is_valid" CHECK((("change_rate_from" is null and "change_rate_to" is null and "change_rate" is null and "change_rate_effective_at" is null)
-        or ("change_rate_from" in ('ARS', 'BOB', 'BRL', 'CLP', 'COP', 'CRC', 'DOP', 'EUR', 'GTQ', 'HNL', 'MXN', 'NIO', 'PAB', 'PEN', 'PYG', 'USD', 'UYU', 'VES') and "change_rate_to" in ('ARS', 'BOB', 'BRL', 'CLP', 'COP', 'CRC', 'DOP', 'EUR', 'GTQ', 'HNL', 'MXN', 'NIO', 'PAB', 'PEN', 'PYG', 'USD', 'UYU', 'VES')
+        or ("change_rate_from" is not null and "change_rate_to" is not null
+          and "change_rate" is not null and "change_rate_effective_at" is not null
+          and "change_rate_from" in ('ARS', 'BOB', 'BRL', 'CLP', 'COP', 'CRC', 'DOP', 'EUR', 'GTQ', 'HNL', 'MXN', 'NIO', 'PAB', 'PEN', 'PYG', 'USD', 'UYU', 'VES') and "change_rate_to" in ('ARS', 'BOB', 'BRL', 'CLP', 'COP', 'CRC', 'DOP', 'EUR', 'GTQ', 'HNL', 'MXN', 'NIO', 'PAB', 'PEN', 'PYG', 'USD', 'UYU', 'VES')
           and "change_rate_from" != "change_rate_to"
           and typeof("change_rate") = 'text'
         and length("change_rate") > 0
@@ -151,4 +155,29 @@ WHEN NEW.`voided_at` IS NULL
 	OR NEW.`created_at` IS NOT OLD.`created_at`
 BEGIN
 	SELECT RAISE(ABORT, 'sale_is_permanent: de una venta solo se registra su anulación');
+END;--> statement-breakpoint
+-- INSERT OR REPLACE (o REPLACE INTO) borra la fila que choca y escribe otra, pero ese
+-- DELETE implícito no dispara los triggers de arriba salvo con recursive_triggers.
+-- Estos frenan antes: un INSERT que choca con una fila ya guardada (por id o por
+-- su posición en la venta) se rechaza, se resuelva como se resuelva el conflicto.
+CREATE TRIGGER `sales_no_replace` BEFORE INSERT ON `sales`
+WHEN EXISTS (SELECT 1 FROM `sales` WHERE `id` = NEW.`id`)
+BEGIN
+	SELECT RAISE(ABORT, 'sale_is_permanent: una venta guardada no se reemplaza');
+END;--> statement-breakpoint
+CREATE TRIGGER `sale_lines_no_replace` BEFORE INSERT ON `sale_lines`
+WHEN EXISTS (
+	SELECT 1 FROM `sale_lines`
+	WHERE `id` = NEW.`id` OR (`sale_id` = NEW.`sale_id` AND `position` = NEW.`position`)
+)
+BEGIN
+	SELECT RAISE(ABORT, 'sale_is_permanent: una línea de venta no se reemplaza');
+END;--> statement-breakpoint
+CREATE TRIGGER `sale_payments_no_replace` BEFORE INSERT ON `sale_payments`
+WHEN EXISTS (
+	SELECT 1 FROM `sale_payments`
+	WHERE `id` = NEW.`id` OR (`sale_id` = NEW.`sale_id` AND `position` = NEW.`position`)
+)
+BEGIN
+	SELECT RAISE(ABORT, 'sale_is_permanent: un pago de venta no se reemplaza');
 END;

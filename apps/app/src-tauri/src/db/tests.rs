@@ -244,6 +244,50 @@ fn a_sale_is_saved_whole_and_never_deleted() {
     });
 }
 
+/// Revisión de Codex en #59: REPLACE borra la fila que choca sin disparar los
+/// triggers de DELETE (el escritor no prende `recursive_triggers`). Por el
+/// escritor real: ni por id, ni por la posición en la venta, ni con upsert.
+#[test]
+fn a_saved_sale_cannot_be_rewritten_with_replace_or_upsert() {
+    block_on(async {
+        let dir = TempDir::new();
+        let db = Database::open(&dir.database()).await.unwrap();
+        db.transaction(&[
+            statement(
+                "insert into users (id, name, role, pin_hash, created_at, updated_at) values ('u1', 'Ana', 'owner', 'hash', 0, 0)",
+                json!([]),
+            ),
+            product("p1", json!(500)),
+        ])
+        .await
+        .unwrap();
+        db.transaction(&sale_statements("s1", "p1")).await.unwrap();
+        let snapshot = "select (select json_group_array(json_array(id, total_minor, paid_minor)) from sales),             (select json_group_array(json_array(id, position, unit_price_minor, line_total_minor)) from sale_lines),             (select json_group_array(json_array(id, position, amount_minor, value_minor)) from sale_payments)";
+        let before = db.select(snapshot, &[]).await.unwrap();
+
+        for sql in [
+            // Por clave primaria.
+            "insert or replace into sale_lines select id, sale_id, position, product_id, product_name, quantity_milli, unit, 1, 1, created_at from sale_lines",
+            "replace into sale_payments select id, sale_id, position, method, 1, currency, rate_from, rate_to, rate, rate_effective_at, 1, created_at from sale_payments",
+            "insert or replace into sales (id, sale_date, currency, total_minor, paid_minor, sold_by, created_at, updated_at) values ('s1', '2026-12-02', 'USD', 1, 1, 'u1', 1000, 1000)",
+            // Por el índice único (venta, posición), con otro id.
+            "insert or replace into sale_lines (id, sale_id, position, product_id, product_name, quantity_milli, unit, unit_price_minor, line_total_minor, created_at) values ('otra', 's1', 0, 'p1', 'Harina', 1000, 'unit', 1, 1, 1000)",
+            "insert or replace into sale_payments (id, sale_id, position, method, amount_minor, currency, value_minor, created_at) values ('otro', 's1', 0, 'cash', 1, 'USD', 1, 1000)",
+            // Upsert.
+            "insert into sale_lines (id, sale_id, position, product_id, product_name, quantity_milli, unit, unit_price_minor, line_total_minor, created_at) values ('s1-l', 's1', 0, 'p1', 'Harina', 1000, 'unit', 1, 1, 1000) on conflict(id) do update set unit_price_minor = 1, line_total_minor = 1",
+            "insert into sales (id, sale_date, currency, total_minor, paid_minor, sold_by, created_at, updated_at) values ('s1', '2026-12-02', 'USD', 1, 1, 'u1', 1000, 1000) on conflict(id) do update set total_minor = 1, paid_minor = 1",
+        ] {
+            let error = db
+                .transaction(&[statement(sql, json!([]))])
+                .await
+                .expect_err(sql);
+            assert!(error.contains("sale_is_permanent"), "{sql}: {error}");
+        }
+        assert_eq!(db.select(snapshot, &[]).await.unwrap(), before);
+        db.close().await;
+    });
+}
+
 #[test]
 fn a_transaction_returns_the_rows_of_each_statement() {
     block_on(async {
@@ -506,7 +550,7 @@ const CHECKSUMS: &[(i64, &str)] = &[
     (4, "A96B5E60A3F957C76B07999F593B81972EDF363512BB0F2F164BEEF4923E6426574FC7797C7331C307FE5DE0205BE26A"),
     (5, "024DA9F32C3651776E0219CC0B9C1F929C6AECF489D8AE2589A553A8CB60DFE807126D2A2306D7683BF1F46884E6CF38"),
     (6, "FF005D933A29A45077EE13C9A5DEC5D7C23130D7A638D770F31B0E51479C40D266DFB64EF8ADD6DDE73C9EE851FBD854"),
-    (7, "5B05FA4ABD9A041A720E8F9FFB81F1F73B93C9D282E5F1642A39A29138CE846EEA975E1B1D57E10A50E5604C986738E2"),
+    (7, "DD41656D4E213C54CC016C4A3CFB12D741E7F12A6BFD92E24DCE55DBBBC0D146959904B3F188E11232C041478D63C64C"),
 ];
 
 #[test]

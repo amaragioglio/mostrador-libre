@@ -508,6 +508,60 @@ describe("la base no deja borrar ni reescribir ventas (regla 6)", () => {
     expect([count("sales"), count("sale_lines"), count("sale_payments")]).toEqual([1, 2, 2]);
   });
 
+  // Revisión de Codex en #59: el DELETE implícito de REPLACE no dispara los
+  // triggers de DELETE sin recursive_triggers (apagado, como en el escritor de Rust).
+  it.each([
+    [
+      "REPLACE de líneas por id",
+      "INSERT OR REPLACE INTO sale_lines SELECT id, sale_id, position, product_id, product_name, quantity_milli, unit, 1, 1, created_at FROM sale_lines",
+      /línea de venta no se reemplaza/,
+    ],
+    [
+      "REPLACE de pagos por id",
+      "REPLACE INTO sale_payments SELECT id, sale_id, position, method, 1, currency, rate_from, rate_to, rate, rate_effective_at, 1, created_at FROM sale_payments",
+      /pago de venta no se reemplaza/,
+    ],
+    [
+      "REPLACE del encabezado por id",
+      "INSERT OR REPLACE INTO sales SELECT id, sale_date, currency, 1, 1, NULL, NULL, NULL, NULL, NULL, NULL, sold_by, NULL, NULL, NULL, created_at, updated_at FROM sales",
+      /venta guardada no se reemplaza/,
+    ],
+    [
+      "REPLACE de una línea por (venta, posición) con otro id",
+      "INSERT OR REPLACE INTO sale_lines SELECT 'otra-' || id, sale_id, position, product_id, product_name, quantity_milli, unit, 1, 1, created_at FROM sale_lines",
+      /línea de venta no se reemplaza/,
+    ],
+    [
+      "REPLACE de un pago por (venta, posición) con otro id",
+      "INSERT OR REPLACE INTO sale_payments SELECT 'otro-' || id, sale_id, position, method, 1, currency, rate_from, rate_to, rate, rate_effective_at, 1, created_at FROM sale_payments",
+      /pago de venta no se reemplaza/,
+    ],
+    [
+      "upsert de una línea",
+      "INSERT INTO sale_lines SELECT * FROM sale_lines WHERE true ON CONFLICT(id) DO UPDATE SET unit_price_minor = 1, line_total_minor = 1",
+      /no se reemplaza|no se modifica/,
+    ],
+    [
+      "upsert del encabezado",
+      "INSERT INTO sales SELECT * FROM sales WHERE true ON CONFLICT(id) DO UPDATE SET total_minor = 1, paid_minor = 1",
+      /no se reemplaza|solo se registra su anulación/,
+    ],
+  ])("%s", (_name, statement, message) => {
+    const snapshot = () => ({
+      sales: t.sqlite.prepare("SELECT * FROM sales ORDER BY id").all(),
+      lines: t.sqlite.prepare("SELECT * FROM sale_lines ORDER BY id").all(),
+      payments: t.sqlite.prepare("SELECT * FROM sale_payments ORDER BY id").all(),
+    });
+    const before = snapshot();
+    expect(() => t.sqlite.exec(statement)).toThrow(message);
+    expect(snapshot()).toEqual(before);
+  });
+
+  it("una venta nueva con ids nuevos sigue entrando (los triggers solo frenan choques)", async () => {
+    await saveSale(t.db, mixedSale(), { soldBy: CASHIER }, morning);
+    expect([count("sales"), count("sale_lines"), count("sale_payments")]).toEqual([2, 4, 4]);
+  });
+
   it("una anulación no se deshace ni se cambia", async () => {
     await voidSale(t.db, saleId, { voidedBy: OWNER, reason: "Error" }, {}, evening);
     // Deshacerla choca con dos triggers; SQLite no fija cuál corre primero.
@@ -540,6 +594,51 @@ describe("la base no deja borrar ni reescribir ventas (regla 6)", () => {
          VALUES ('y', '${saleId}', 9, 'cash', 100, 'VES', '36.5', 3, 0)`,
       ),
     ).toThrow(/sale_payments_rate_is_valid/);
+  });
+});
+
+// Revisión de Codex en #59: con una columna de la tasa en NULL, el CHECK daba
+// NULL (válido para SQLite) y después getSale fallaba al leer esa tasa.
+describe("una tasa guardada lleva sus cuatro columnas (CHECK)", () => {
+  let saleId: string;
+  beforeEach(async () => {
+    saleId = (await saveSale(t.db, mixedSale(), { soldBy: CASHIER }, morning)).id;
+  });
+
+  const rate = {
+    from: "'USD'",
+    to: "'VES'",
+    rate: "'36.5'",
+    effectiveAt: "'2026-12-03'",
+  };
+  type RateColumns = typeof rate;
+  const missing = (Object.keys(rate) as (keyof RateColumns)[]).map(
+    (column) => [column, { ...rate, [column]: "NULL" }] as const,
+  );
+
+  function payment(id: string, position: number, r: RateColumns) {
+    return `INSERT INTO sale_payments (id, sale_id, position, method, amount_minor, currency, rate_from, rate_to, rate, rate_effective_at, value_minor, created_at)
+      VALUES ('${id}', '${saleId}', ${position}, 'cash', 3650, 'VES', ${r.from}, ${r.to}, ${r.rate}, ${r.effectiveAt}, 100, 0)`;
+  }
+  function changeSale(id: string, r: RateColumns) {
+    return `INSERT INTO sales (id, sale_date, currency, total_minor, paid_minor, change_minor, change_currency, change_rate_from, change_rate_to, change_rate, change_rate_effective_at, sold_by, created_at, updated_at)
+      VALUES ('${id}', '2026-12-03', 'USD', 500, 600, 3650, 'VES', ${r.from}, ${r.to}, ${r.rate}, ${r.effectiveAt}, '${CASHIER}', 0, 0)`;
+  }
+
+  it("con las cuatro columnas, el pago y el vuelto entran", () => {
+    t.sqlite.exec(payment("completo", 8, rate));
+    t.sqlite.exec(changeSale("con-vuelto", rate));
+    expect([count("sales"), count("sale_payments")]).toEqual([2, 3]);
+  });
+
+  it.each(missing)("un pago sin %s se rechaza", (_column, r) => {
+    expect(() => t.sqlite.exec(payment("incompleto", 8, r))).toThrow(/sale_payments_rate_is_valid/);
+    expect(count("sale_payments")).toBe(2);
+  });
+
+  it.each(missing)("un vuelto sin %s se rechaza", (_column, r) => {
+    expect(() => t.sqlite.exec(changeSale("incompleta", r))).toThrow(/sales_change_rate_is_valid/);
+    expect(count("sales")).toBe(1);
   });
 });
 
