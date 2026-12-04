@@ -137,6 +137,14 @@ export function removeLine(cart: Cart, lineId: string): Cart {
 export function changeLineQuantity(cart: Cart, lineId: string, qty: Quantity): Cart {
   const index = findLineIndex(cart, lineId);
   const current = cart.lines[index] as CartLine;
+  // El total fijo es el de la etiqueta: con otra cantidad ya no correspondería.
+  // Para llevar dos etiquetas iguales se escanean dos veces.
+  if (current.fixedTotal) {
+    throw new SaleError(
+      "FIXED_TOTAL_LINE",
+      `La línea ${lineId} tiene un total fijo de etiqueta: su cantidad no se cambia`,
+    );
+  }
   if (qty.unit !== current.quantity.unit) {
     throw new MoneyError(
       "UNIT_MISMATCH",

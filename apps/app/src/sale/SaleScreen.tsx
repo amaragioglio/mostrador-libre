@@ -260,9 +260,12 @@ export function SaleScreen({ database, active }: { database: Database; active: b
                 </span>
                 <span>{formatMoney(lineTotal(line), catalogLocale)}</span>
                 <div className="showcase-button-row">
-                  <Button variant="outline" onClick={() => setQuantityTarget({ line })}>
-                    {t.editQuantity}
-                  </Button>
+                  {/* Una etiqueta con importe fija el total: su cantidad no se edita. */}
+                  {!line.fixedTotal && (
+                    <Button variant="outline" onClick={() => setQuantityTarget({ line })}>
+                      {t.editQuantity}
+                    </Button>
+                  )}
                   <Button
                     variant="ghost"
                     onClick={() => {
@@ -316,8 +319,12 @@ export function SaleScreen({ database, active }: { database: Database; active: b
                 setCart(next);
                 setQuantityTarget(undefined);
                 setError(undefined);
-              } catch {
-                setError(t.errors.add);
+              } catch (error) {
+                setError(
+                  error instanceof SaleError && error.code === "FIXED_TOTAL_LINE"
+                    ? t.errors.fixedTotalLine
+                    : t.errors.add,
+                );
               }
             }
           }}

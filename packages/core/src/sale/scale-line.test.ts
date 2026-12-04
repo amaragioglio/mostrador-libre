@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { money } from "../money/money";
 import { quantity, wholeQuantity } from "../money/quantity";
 import type { ScaleBarcode } from "../scale-barcode/scale-barcode";
-import { cartTotal, emptyCart, lineTotal } from "./cart";
+import { cartTotal, changeLineQuantity, emptyCart, lineTotal } from "./cart";
 import { addScaleLine } from "./scale-line";
 
 const tomatoes = {
@@ -29,6 +29,20 @@ describe("línea de balanza en el carrito", () => {
     expect(cart.lines[0]?.unitPrice).toEqual(money(3680, "ARS"));
     expect(cart.lines[0] && lineTotal(cart.lines[0])).toEqual(money(1251, "ARS"));
     expect(cartTotal(cart)).toEqual(money(1251, "ARS"));
+  });
+
+  it("no deja cambiar el peso de una etiqueta con importe (FIXED_TOTAL_LINE)", () => {
+    const cart = addScaleLine(emptyCart("ARS"), { id: "l1", product: tomatoes, scale: amount });
+    // 0,340 kg cambiado a 1 kg seguiría cobrando $1.251.
+    expect(() => changeLineQuantity(cart, "l1", quantity(1000, "kg"))).toThrow(
+      expect.objectContaining({ code: "FIXED_TOTAL_LINE" }),
+    );
+  });
+
+  it("una etiqueta de peso no fija el total: su cantidad sí se cambia", () => {
+    const cart = addScaleLine(emptyCart("ARS"), { id: "l1", product: tomatoes, scale: weight });
+    const after = changeLineQuantity(cart, "l1", quantity(1000, "kg"));
+    expect(cartTotal(after)).toEqual(money(3680, "ARS"));
   });
 
   it("rechaza una etiqueta con importe cuando el precio por kg es cero", () => {

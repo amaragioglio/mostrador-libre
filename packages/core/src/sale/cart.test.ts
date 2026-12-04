@@ -92,6 +92,23 @@ describe("carrito", () => {
     expect(cartTotal(cart)).toEqual(money(1250, "USD"));
   });
 
+  it("no cambia la cantidad de una línea con total fijo (FIXED_TOTAL_LINE)", () => {
+    // Si se pudiera, 3 unidades (o 1 kg en vez de 0,340) seguirían cobrando el
+    // importe de una sola etiqueta.
+    const cart = addLine(emptyCart("USD"), {
+      id: "l1",
+      product: soda,
+      quantity: wholeQuantity(1, "unit"),
+      fixedTotal: money(1251, "USD"),
+    });
+    expect(() => changeLineQuantity(cart, "l1", wholeQuantity(3, "unit"))).toThrow(
+      expect.objectContaining({ name: "SaleError", code: "FIXED_TOTAL_LINE" }),
+    );
+    // El carrito queda como estaba.
+    expect(cart.lines[0]?.quantity).toEqual(wholeQuantity(1, "unit"));
+    expect(cartTotal(cart)).toEqual(money(1251, "USD"));
+  });
+
   it("rechaza un total fijo en otra moneda o negativo", () => {
     expect(() =>
       addLine(emptyCart("USD"), {
