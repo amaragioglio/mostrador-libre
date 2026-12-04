@@ -2,9 +2,16 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { createDatabase, type Database, type SqlDriver, type SqlRow } from "./client";
+import {
+  createDatabase,
+  type Database,
+  firstKeyword,
+  type SqlDriver,
+  type SqlParam,
+  type SqlRow,
+} from "./client";
 
-// Ayudas solo para pruebas: SQLite real de Node en lugar del plugin de Tauri.
+// Ayudas solo para pruebas: SQLite real de Node en lugar de los comandos de Rust.
 
 const migrationsDir = join(import.meta.dirname, "..", "drizzle");
 
@@ -24,7 +31,7 @@ export function migrations(): { version: number; tag: string; sql: string }[] {
   }));
 }
 
-/** Aplica cada migración entera en una transacción, como el plugin (sqlx). */
+/** Aplica cada migración entera en una transacción, como la app (sqlx, en Rust). */
 export function applyMigrations(sqlite: DatabaseSync): void {
   for (const migration of migrations()) {
     sqlite.exec("BEGIN");
@@ -38,13 +45,41 @@ export function applyMigrations(sqlite: DatabaseSync): void {
   }
 }
 
+const TRANSACTION_CONTROL = ["begin", "commit", "end", "rollback", "savepoint", "release"];
+
+/**
+ * Hace lo mismo que los comandos de Rust (src-tauri/src/db.rs) con `node:sqlite`:
+ * filas como listas en el orden de las columnas, `select` solo para consultas y
+ * cada `transaction` entera o nada.
+ */
 export function driverFor(sqlite: DatabaseSync): SqlDriver {
+  const all = (sql: string, params: SqlParam[]): SqlRow[] => {
+    const statement = sqlite.prepare(sql);
+    statement.setReturnArrays(true);
+    return statement.all(...(params as SQLInputValue[])) as unknown as SqlRow[];
+  };
   return {
-    async execute(query, bindValues) {
-      return sqlite.prepare(query).run(...(bindValues as SQLInputValue[]));
+    async select(sql, params) {
+      if (!["select", "with", "values"].includes(firstKeyword(sql))) {
+        throw new Error(`db_select solo acepta consultas (SELECT): ${sql}`);
+      }
+      return all(sql, params);
     },
-    async select(query, bindValues) {
-      return sqlite.prepare(query).all(...(bindValues as SQLInputValue[])) as SqlRow[];
+    async transaction(statements) {
+      for (const { sql } of statements) {
+        if (TRANSACTION_CONTROL.includes(firstKeyword(sql))) {
+          throw new Error(`No se permite controlar la transacción desde la interfaz: ${sql}`);
+        }
+      }
+      sqlite.exec("BEGIN");
+      try {
+        const results = statements.map(({ sql, params }) => all(sql, params));
+        sqlite.exec("COMMIT");
+        return results;
+      } catch (error) {
+        sqlite.exec("ROLLBACK");
+        throw error;
+      }
     },
   };
 }

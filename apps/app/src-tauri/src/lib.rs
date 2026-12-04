@@ -1,70 +1,36 @@
-use tauri_plugin_sql::{Migration, MigrationKind};
+use tauri::Manager;
 
+mod db;
 #[cfg(test)]
 mod transaction_poc;
-
-/// Base local del comercio. Debe ser igual a `DATABASE_URL` en
-/// `apps/app/src/db/database.ts`. El plugin la guarda en la carpeta de
-/// configuración de la app.
-const DATABASE_URL: &str = "sqlite:mostrador-libre.db";
-
-/// Migraciones que genera Drizzle en `packages/db/drizzle`, en orden. El plugin
-/// las aplica al abrir la base y anota en ella cuáles ya corrió.
-///
-/// Para agregar una: `pnpm --filter @mostrador-libre/db db:generate --name <nombre>`
-/// y sumarla aquí con la versión siguiente. Nunca editar una ya publicada:
-/// el plugin guarda su checksum y la app no abriría.
-fn migrations() -> Vec<Migration> {
-    vec![
-        Migration {
-            version: 1,
-            description: "esquema_base",
-            sql: include_str!("../../../../packages/db/drizzle/0000_esquema_base.sql"),
-            kind: MigrationKind::Up,
-        },
-        Migration {
-            version: 2,
-            description: "codigo_de_barras_unico",
-            sql: include_str!("../../../../packages/db/drizzle/0001_codigo_de_barras_unico.sql"),
-            kind: MigrationKind::Up,
-        },
-        Migration {
-            version: 3,
-            description: "precio_entero_seguro",
-            sql: include_str!("../../../../packages/db/drizzle/0002_precio_entero_seguro.sql"),
-            kind: MigrationKind::Up,
-        },
-        Migration {
-            version: 4,
-            description: "usuarios_pin",
-            sql: include_str!("../../../../packages/db/drizzle/0003_usuarios_pin.sql"),
-            kind: MigrationKind::Up,
-        },
-        Migration {
-            version: 5,
-            description: "tasa_del_dia",
-            sql: include_str!("../../../../packages/db/drizzle/0004_tasa_del_dia.sql"),
-            kind: MigrationKind::Up,
-        },
-        Migration {
-            version: 6,
-            description: "configuracion_del_comercio",
-            sql: include_str!(
-                "../../../../packages/db/drizzle/0005_configuracion_del_comercio.sql"
-            ),
-            kind: MigrationKind::Up,
-        },
-    ]
-}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(
-            tauri_plugin_sql::Builder::new()
-                .add_migrations(DATABASE_URL, migrations())
-                .build(),
-        )
-        .run(tauri::generate_context!())
-        .expect("no se pudo iniciar Mostrador Libre");
+        .setup(|app| {
+            // Ruta fija: la carpeta de configuración de la app, la misma que
+            // usaba el plugin `sql`. La interfaz no elige qué archivo abrir.
+            let state = match app.path().app_config_dir() {
+                Ok(dir) => match std::fs::create_dir_all(&dir) {
+                    Ok(()) => tauri::async_runtime::block_on(db::Database::open(
+                        &dir.join(db::DATABASE_FILE),
+                    )),
+                    Err(error) => Err(format!("No se pudo crear la carpeta de la base: {error}")),
+                },
+                Err(error) => Err(format!("No se encontró la carpeta de la app: {error}")),
+            };
+            // Si falla, la app igual arranca: la interfaz muestra el error.
+            app.manage::<db::DatabaseState>(state);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![db::db_select, db::db_transaction])
+        .build(tauri::generate_context!())
+        .expect("no se pudo iniciar Mostrador Libre")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Ok(database) = app.state::<db::DatabaseState>().inner() {
+                    tauri::async_runtime::block_on(database.close());
+                }
+            }
+        });
 }

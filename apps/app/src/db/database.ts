@@ -1,21 +1,27 @@
-import { configureSqlite, createDatabase, type Database } from "@mostrador-libre/db";
-import SqlitePlugin from "@tauri-apps/plugin-sql";
+import { createDatabase, type Database, type SqlDriver } from "@mostrador-libre/db";
+import { invoke } from "@tauri-apps/api/core";
 
-/** Debe ser igual a `DATABASE_URL` en src-tauri/src/lib.rs (lo verifica una prueba). */
-export const DATABASE_URL = "sqlite:mostrador-libre.db";
+/**
+ * Los dos comandos de Rust (src-tauri/src/db.rs, ADR 0007). Rust abre la base
+ * en una ruta fija, aplica las migraciones y activa WAL y claves foráneas: la
+ * interfaz no elige archivo ni puede escribir fuera de una transacción entera.
+ */
+export const tauriDriver: SqlDriver = {
+  select: (sql, params) => invoke("db_select", { sql, params }),
+  transaction: (statements) => invoke("db_transaction", { statements }),
+};
 
 let opening: Promise<Database> | undefined;
 
 /**
- * Abre la base local una sola vez por sesión. Al abrirla, el plugin `sql` de
- * Tauri aplica las migraciones pendientes; después se activan WAL y las
- * claves foráneas. Si algo falla, la promesa se rechaza y la app no arranca.
+ * Devuelve la base lista, una sola vez por sesión. Si Rust no pudo abrirla
+ * (carpeta sin permisos, migración modificada...), la promesa se rechaza con
+ * su mensaje y la app muestra el error en vez de arrancar.
  */
 export function openDatabase(): Promise<Database> {
   opening ??= (async () => {
-    const sqlite = await SqlitePlugin.load(DATABASE_URL);
-    await configureSqlite(sqlite);
-    return createDatabase(sqlite);
+    await tauriDriver.select("select 1", []);
+    return createDatabase(tauriDriver);
   })();
   return opening;
 }

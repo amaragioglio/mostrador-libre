@@ -32,12 +32,12 @@ describe("autenticación local", () => {
     });
     const delayedDb = createDatabase({
       ...storage.driver,
-      async select(query, values) {
-        if (/^update/i.test(query)) {
+      async transaction(statements) {
+        if (statements.some(({ sql }) => /^update/i.test(sql))) {
           started();
           await gate;
         }
-        return storage.driver.select(query, values);
+        return storage.driver.transaction(statements);
       },
     });
     const auth = createAuthentication(delayedDb, () => now);
@@ -175,9 +175,11 @@ describe("autenticación local", () => {
     const { authentication, owner, session } = await ready();
     const brokenDb = createDatabase({
       ...storage.driver,
-      async select(query, values) {
-        if (/^update/i.test(query)) throw new Error("Fallo sintético de disco");
-        return storage.driver.select(query, values);
+      async transaction(statements) {
+        if (statements.some(({ sql }) => /^update/i.test(sql))) {
+          throw new Error("Fallo sintético de disco");
+        }
+        return storage.driver.transaction(statements);
       },
     });
     const broken = createAuthentication(brokenDb, () => now);

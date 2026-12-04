@@ -1,21 +1,13 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { SQLInputValue } from "node:sqlite";
 import { createDatabase, createProduct } from "@mostrador-libre/db";
 import { messages } from "../src/i18n";
-import { expect, test } from "./fixtures";
+import { expect, sqliteDriver, test } from "./fixtures";
 import { setupOwner } from "./user-helpers";
 
 const t = messages.sale;
 test.beforeEach(async ({ page, storage }) => {
-  const db = createDatabase({
-    select: async (sql, values = []) =>
-      storage.sqlite.prepare(sql).all(...(values as SQLInputValue[])),
-    execute: async (sql, values = []) => {
-      storage.sqlite.prepare(sql).run(...(values as SQLInputValue[]));
-      return {};
-    },
-  });
+  const db = createDatabase(sqliteDriver(storage.sqlite));
   for (const product of [
     {
       name: "Arroz",

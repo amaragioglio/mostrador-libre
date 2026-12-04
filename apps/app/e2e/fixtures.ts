@@ -2,7 +2,42 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { SqlDriver } from "@mostrador-libre/db";
 import { test as base } from "@playwright/test";
+
+interface Statement {
+  sql: string;
+  params?: SQLInputValue[];
+}
+
+/** Filas como listas, en el orden de las columnas: igual que `db_select` en Rust. */
+function all(sqlite: DatabaseSync, { sql, params }: Statement): unknown[][] {
+  const statement = sqlite.prepare(sql);
+  statement.setReturnArrays(true);
+  // `setReturnArrays` cambia la forma de las filas; los tipos de node:sqlite no lo reflejan.
+  return statement.all(...(params ?? [])) as unknown as unknown[][];
+}
+
+/** Como `db_transaction` en Rust: todas las sentencias en una transacción. */
+function transaction(sqlite: DatabaseSync, statements: Statement[]): unknown[][][] {
+  sqlite.exec("BEGIN");
+  try {
+    const results = statements.map((statement) => all(sqlite, statement));
+    sqlite.exec("COMMIT");
+    return results;
+  } catch (error) {
+    sqlite.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+/** Para cargar datos desde la prueba con `createDatabase`, por el mismo camino que la app. */
+export function sqliteDriver(sqlite: DatabaseSync): SqlDriver {
+  return {
+    select: async (sql, params) => all(sqlite, { sql, params }),
+    transaction: async (statements) => transaction(sqlite, statements),
+  };
+}
 
 interface TestStorage {
   sqlite: DatabaseSync;
@@ -34,31 +69,38 @@ export const test = base.extend<{ storage: TestStorage }>({
     // Solo se reemplaza el transporte nativo. React, core y db corren sin mocks.
     await page.exposeFunction(
       "testSqlInvoke",
-      async (command: string, args: { db: string; query?: string; values?: SQLInputValue[] }) => {
-        if (command === "plugin:sql|load") return args.db;
-        const query = args.query ?? "";
-        const write = /^(insert|update)/i.test(query);
-        const read = /^select .* from "products"/i.test(query);
-        const rateRead = /^select .* from "exchange_rates"/i.test(query);
-        const configurationRead = /^select .* from "store_configuration"/i.test(query);
-        const configurationWrite = /^insert into "store_configuration"/i.test(query);
-        if (
-          (write && storage.failNext === "write") ||
-          (read && storage.failNext === "read") ||
-          (rateRead && storage.failNext === "rateRead") ||
-          (configurationRead && storage.failNext === "configurationRead") ||
-          (configurationWrite && storage.failNext === "configurationWrite")
-        ) {
-          if (write) storage.failNext = undefined;
-          throw new Error("Error simulado del disco");
+      async (
+        command: string,
+        args: { sql?: string; params?: SQLInputValue[]; statements?: Statement[] },
+      ) => {
+        if (command === "db_select") {
+          const statement = { sql: args.sql ?? "", params: args.params ?? [] };
+          if (
+            (storage.failNext === "read" && /^select .* from "products"/i.test(statement.sql)) ||
+            (storage.failNext === "rateRead" &&
+              /^select .* from "exchange_rates"/i.test(statement.sql)) ||
+            (storage.failNext === "configurationRead" &&
+              /^select .* from "store_configuration"/i.test(statement.sql))
+          ) {
+            throw new Error("Error simulado del disco");
+          }
+          return all(storage.sqlite, statement);
         }
-        if (write && storage.writeDelay > 0)
-          await new Promise((resolve) => setTimeout(resolve, storage.writeDelay));
-        const statement = storage.sqlite.prepare(query);
-        if (command === "plugin:sql|select") return statement.all(...(args.values ?? []));
-        if (command === "plugin:sql|execute") {
-          const result = statement.run(...(args.values ?? []));
-          return [Number(result.changes), Number(result.lastInsertRowid)];
+        if (command === "db_transaction") {
+          const statements = args.statements ?? [];
+          const configurationWrite = statements.some(({ sql }) =>
+            /^insert into "store_configuration"/i.test(sql),
+          );
+          if (
+            storage.failNext === "write" ||
+            (storage.failNext === "configurationWrite" && configurationWrite)
+          ) {
+            storage.failNext = undefined;
+            throw new Error("Error simulado del disco");
+          }
+          if (storage.writeDelay > 0)
+            await new Promise((resolve) => setTimeout(resolve, storage.writeDelay));
+          return transaction(storage.sqlite, statements);
         }
         throw new Error(`Comando inesperado: ${command}`);
       },
