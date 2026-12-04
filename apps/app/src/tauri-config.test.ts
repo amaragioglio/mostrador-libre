@@ -75,13 +75,43 @@ describe("capabilities", () => {
     );
   });
 
-  it("no otorga permisos que la app no usa", () => {
-    // La interfaz solo abre, lee y escribe la base local (issue #5). Cada permiso
-    // nuevo se agrega aquí a propósito, con su issue (AGENTS.md: permisos mínimos).
-    const allowed = ["sql:allow-load", "sql:allow-select", "sql:allow-execute"];
+  it("solo permite los comandos de la base (ADR 0007) y los respaldos (#6)", () => {
+    // La interfaz lee la base, escribe en ella de a una transacción entera y
+    // maneja los respaldos de su carpeta fija. Cada permiso nuevo se agrega aquí
+    // a propósito, con su issue (AGENTS.md: permisos mínimos).
     for (const capability of capabilities) {
       expect(capability.windows).toEqual(["main"]);
-      expect(capability.permissions.filter((p) => !allowed.includes(p))).toEqual([]);
+      expect([...capability.permissions].sort()).toEqual([
+        "allow-backups",
+        "allow-db-select",
+        "allow-db-transaction",
+      ]);
     }
+  });
+
+  it("build.rs declara exactamente esos comandos, así Tauri niega cualquier otro", () => {
+    const buildRs = readFileSync(join(tauriDir, "build.rs"), "utf8");
+    const commands = buildRs.match(/\.commands\(&\[([^\]]*)\]\)/)?.[1] ?? "";
+    expect([...commands.matchAll(/"([^"]+)"/g)].map((match) => match[1])).toEqual([
+      "db_select",
+      "db_transaction",
+      "backup_list",
+      "backup_create",
+      "backup_restore_check",
+      "backup_restore",
+    ]);
+  });
+
+  it("allow-backups solo agrupa los cuatro comandos de respaldos", () => {
+    // Ninguno recibe una ruta: no hace falta el plugin `fs`.
+    const toml = readFileSync(join(tauriDir, "permissions", "backups.toml"), "utf8");
+    expect(toml).toMatch(/identifier = "allow-backups"/);
+    const list = toml.match(/permissions = \[([^\]]*)\]/)?.[1] ?? "";
+    expect([...list.matchAll(/"([^"]+)"/g)].map((match) => match[1])).toEqual([
+      "allow-backup-list",
+      "allow-backup-create",
+      "allow-backup-restore-check",
+      "allow-backup-restore",
+    ]);
   });
 });

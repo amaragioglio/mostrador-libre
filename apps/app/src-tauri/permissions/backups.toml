@@ -1,0 +1,16 @@
+# Permiso propio de los respaldos (issue #6).
+#
+# Agrupa los cuatro comandos de `src/backup.rs`. Ninguno recibe una ruta: la
+# interfaz solo ve y manda nombres de respaldos de la carpeta fija
+# `respaldos/`, y Rust los valida antes de leer o escribir nada. Por eso no
+# hace falta el plugin `fs` ni darle a la interfaz acceso a archivos.
+
+[[set]]
+identifier = "allow-backups"
+description = "Listar, crear y restaurar (en dos pasos, con confirmación) los respaldos de la carpeta de respaldos de la app."
+permissions = [
+  "allow-backup-list",
+  "allow-backup-create",
+  "allow-backup-restore-check",
+  "allow-backup-restore",
+]

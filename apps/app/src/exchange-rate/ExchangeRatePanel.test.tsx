@@ -5,7 +5,7 @@ import { messages } from "@/i18n";
 import { ExchangeRatePanel } from "./ExchangeRatePanel";
 
 describe("pantalla de tasa del día", () => {
-  const database = createDatabase({ execute: async () => ({}), select: async () => [] });
+  const database = createDatabase({ select: async () => [], transaction: async () => [] });
   const html = renderToStaticMarkup(<ExchangeRatePanel database={database} />);
 
   it("muestra el título, las monedas y el campo de tasa", () => {

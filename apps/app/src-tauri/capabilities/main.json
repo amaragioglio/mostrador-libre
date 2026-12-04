@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Ventana principal. Solo accede a la base local (plugin sql: abrir, leer y escribir). Cada permiso nuevo se agrega con su issue.",
+  "description": "Ventana principal. Lee la base local, escribe en ella de a una transacción entera (ADR 0007) y maneja los respaldos de su carpeta fija (#6). Cada permiso nuevo se agrega con su issue.",
   "windows": ["main"],
-  "permissions": ["sql:allow-load", "sql:allow-select", "sql:allow-execute"]
+  "permissions": ["allow-db-select", "allow-db-transaction", "allow-backups"]
 }
