@@ -73,14 +73,17 @@ describe("configuración persistida", () => {
     let sqlite = new DatabaseSync(file.path);
     try {
       const all = migrations();
-      for (const migration of all.slice(0, -1)) sqlite.exec(migration.sql);
+      const index = all.findIndex(({ tag }) => tag === "0005_configuracion_del_comercio");
+      expect(index).toBeGreaterThan(0);
+      for (const migration of all.slice(0, index)) sqlite.exec(migration.sql);
       sqlite.exec(
         "INSERT INTO products (id, name, sale_unit, price_minor, currency, created_at, updated_at) VALUES ('p1', 'Arroz', 'unit', 1250, 'ARS', 0, 0)",
       );
-      const latest = all.at(-1);
-      expect(latest?.tag).toBe("0005_configuracion_del_comercio");
-      sqlite.exec(latest?.sql ?? "");
+      sqlite.exec(all[index]?.sql ?? "");
       const saved = await createStoreConfiguration(createDatabase(driverFor(sqlite)), input);
+      // Las migraciones que vienen después (ventas, #31) parten de esta base con
+      // configuración y datos, y no los tocan.
+      for (const migration of all.slice(index + 1)) sqlite.exec(migration.sql);
       sqlite.close();
       sqlite = new DatabaseSync(file.path);
       expect(await getStoreConfiguration(createDatabase(driverFor(sqlite)))).toEqual(saved);

@@ -5,7 +5,7 @@ import { App } from "./App";
 import { messages } from "./i18n";
 
 describe("acceso al mostrador", () => {
-  const database = createDatabase({ execute: async () => ({}), select: async () => [] });
+  const database = createDatabase({ select: async () => [], transaction: async () => [] });
   const html = renderToStaticMarkup(<App database={database} />);
 
   it("pide autenticación antes del catálogo y conserva el tema", () => {

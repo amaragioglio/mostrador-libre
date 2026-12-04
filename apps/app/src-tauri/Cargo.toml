@@ -16,17 +16,18 @@ tauri-build = { version = "2.7.6", features = [] }
 
 [dependencies]
 tauri = { version = "2.12.7", features = [] }
-# Plugin oficial de SQL de Tauri, solo con SQLite. Misma versión menor que
-# `@tauri-apps/plugin-sql` en apps/app/package.json.
-tauri-plugin-sql = { version = "~2.6.0", features = ["sqlite"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Acceso a SQLite desde Rust (ADR 0007): la app abre la base, aplica las
+# migraciones y corre cada escritura en una transacción. Es la misma librería
+# que usaba el plugin `sql`, con solo SQLite, tokio (el runtime de Tauri) y el
+# migrador, que guarda en `_sqlx_migrations` igual que antes.
+sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio", "migrate"] }
+# El autorizador de SQLite (sqlite3_set_authorizer) que reserva a Rust el control
+# de la transacción y no deja salir del archivo. Es la misma versión que ya usa
+# sqlx: no suma crates nuevos.
+libsqlite3-sys = "0.30"
 
 [dev-dependencies]
-# Solo para la prueba de concepto del ADR 0007 (src/transaction_poc.rs). Es la
-# misma versión y las mismas features que ya trae tauri-plugin-sql: no suma
-# crates nuevos al Cargo.lock.
-sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }
-# El autorizador de SQLite (sqlite3_set_authorizer) que reserva a Rust el control
-# de la transacción. Es la misma versión que ya usa sqlx: no suma crates nuevos.
-libsqlite3-sys = "0.30"
-# Para cancelar una transacción a mitad de camino en la PoC (ya está en el lock).
+# Para cancelar una transacción a mitad de camino en las pruebas (ya está en el lock).
 tokio = { version = "1", features = ["time", "rt"] }

@@ -75,13 +75,20 @@ describe("capabilities", () => {
     );
   });
 
-  it("no otorga permisos que la app no usa", () => {
-    // La interfaz solo abre, lee y escribe la base local (issue #5). Cada permiso
-    // nuevo se agrega aquí a propósito, con su issue (AGENTS.md: permisos mínimos).
-    const allowed = ["sql:allow-load", "sql:allow-select", "sql:allow-execute"];
+  it("solo permite los dos comandos de la base (ADR 0007)", () => {
+    // La interfaz solo lee la base y escribe en ella de a una transacción entera.
+    // Cada permiso nuevo se agrega aquí a propósito, con su issue (AGENTS.md: permisos mínimos).
     for (const capability of capabilities) {
       expect(capability.windows).toEqual(["main"]);
-      expect(capability.permissions.filter((p) => !allowed.includes(p))).toEqual([]);
+      expect([...capability.permissions].sort()).toEqual([
+        "allow-db-select",
+        "allow-db-transaction",
+      ]);
     }
+  });
+
+  it("build.rs declara exactamente esos comandos, así Tauri niega cualquier otro", () => {
+    const buildRs = readFileSync(join(tauriDir, "build.rs"), "utf8");
+    expect(buildRs).toContain('.commands(&["db_select", "db_transaction"])');
   });
 });

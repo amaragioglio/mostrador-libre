@@ -1,53 +1,112 @@
 import { drizzle, type SqliteRemoteDatabase } from "drizzle-orm/sqlite-proxy";
-import { DuplicateColumnError, selectedColumnCount } from "./row-shape";
 import * as schema from "./schema";
 
-/** Una fila tal como la devuelve SQLite: columna → valor. */
-export type SqlRow = Record<string, unknown>;
+/**
+ * Un valor para un `?` del SQL. Solo enteros exactos, texto y nulo: dinero y
+ * cantidades son enteros (reglas 1 y 2 de AGENTS.md). Rust revisa lo mismo.
+ */
+export type SqlParam = string | number | null;
+
+/** Una sentencia con sus valores, tal como la arma Drizzle. */
+export interface SqlStatement {
+  sql: string;
+  params: SqlParam[];
+}
+
+/** Una fila: los valores en el orden de las columnas del SQL. */
+export type SqlRow = unknown[];
 
 /**
- * Lo mínimo que este paquete necesita de SQLite. El `Database` del plugin
- * `sql` de Tauri lo cumple tal cual; en las pruebas lo cumple `node:sqlite`.
+ * Lo mínimo que este paquete necesita de SQLite (ADR 0007). En la app lo
+ * cumplen los comandos `db_select` y `db_transaction` de Rust; en las pruebas,
+ * `node:sqlite`.
  */
 export interface SqlDriver {
-  execute(query: string, bindValues: unknown[]): Promise<unknown>;
-  select(query: string, bindValues: unknown[]): Promise<SqlRow[]>;
+  /** Una consulta, en una conexión de solo lectura. */
+  select(sql: string, params: SqlParam[]): Promise<SqlRow[]>;
+  /**
+   * Todas las sentencias en **una** transacción: o entran todas o ninguna.
+   * Devuelve las filas de cada sentencia (para `RETURNING`), en orden.
+   */
+  transaction(statements: SqlStatement[]): Promise<SqlRow[][]>;
 }
 
 export type Database = SqliteRemoteDatabase<typeof schema>;
 
+/** Un valor que no puede llegar exacto a SQLite (decimal, booleano, objeto...). */
+export class InvalidSqlParamError extends TypeError {
+  override name = "InvalidSqlParamError";
+  constructor(readonly value: unknown) {
+    super(`Valor no permitido en SQL: ${String(value)}. Solo enteros exactos, texto o nulo.`);
+  }
+}
+
+function toSqlParams(params: unknown[]): SqlParam[] {
+  return params.map((value) => {
+    if (value === null || typeof value === "string" || Number.isSafeInteger(value)) {
+      return value as SqlParam;
+    }
+    throw new InvalidSqlParamError(value);
+  });
+}
+
+/** Primera palabra del SQL, saltando espacios y comentarios (igual que en Rust). */
+export function firstKeyword(sql: string): string {
+  let rest = sql;
+  for (;;) {
+    rest = rest.trimStart();
+    if (rest.startsWith("--")) {
+      const end = rest.indexOf("\n");
+      rest = end === -1 ? "" : rest.slice(end + 1);
+    } else if (rest.startsWith("/*")) {
+      const end = rest.indexOf("*/", 2);
+      rest = end === -1 ? "" : rest.slice(end + 2);
+    } else {
+      break;
+    }
+  }
+  return /^[a-z]*/i.exec(rest)?.[0].toLowerCase() ?? "";
+}
+
+/** Una consulta va por `select`; todo lo demás, por `transaction`. */
+function isQuery(sql: string): boolean {
+  return ["select", "with", "values"].includes(firstKeyword(sql));
+}
+
+/** Drizzle espera una sola fila (o `undefined`) para `.get()` y la lista para el resto. */
+function shapeRows(rows: SqlRow[] | undefined, method: string): { rows: unknown[] } {
+  const list = rows ?? [];
+  return { rows: method === "get" ? (list[0] as unknown[]) : list };
+}
+
 /**
  * Conecta Drizzle con SQLite. Las funciones de acceso reciben este `Database`
- * y siempre leen las columnas por nombre, con sus tipos.
+ * y leen las columnas con sus tipos.
  *
- * Aviso: las transacciones de Drizzle (`db.transaction`) todavía no sirven con
- * el plugin de Tauri, porque cada sentencia puede ir por otra conexión del pool.
- * La venta en una sola transacción (regla 8) necesita su propio comando.
+ * - Cada escritura suelta es su propia transacción.
+ * - **Varias escrituras que van juntas** (una venta) se mandan con
+ *   `db.batch([...])`: viajan en una sola llamada y se guardan enteras o no se
+ *   guardan (regla 8).
+ * - `db.transaction` de Drizzle **no se usa**: abriría la transacción en una
+ *   llamada y la cerraría en otra. Rust rechaza `BEGIN`/`COMMIT` sueltos.
  */
 export function createDatabase(driver: SqlDriver): Database {
   return drizzle(
-    async (query, params, method) => {
-      if (method === "run") {
-        await driver.execute(query, params);
-        return { rows: [] };
-      }
-      // Drizzle espera cada fila como lista de valores en el orden del SELECT
-      // que él mismo escribió. Tauri y node:sqlite devuelven las columnas en
-      // ese orden; Drizzle vuelve a ponerles nombre y tipo.
-      const objects = await driver.select(query, params);
-      // Dos columnas con el mismo nombre (p. ej. `id` en un JOIN) quedan en una
-      // sola clave del objeto y correrían los valores de lugar: mejor fallar.
-      const expected = selectedColumnCount(query);
-      const first = objects[0];
-      if (first && expected !== undefined && Object.keys(first).length !== expected) {
-        throw new DuplicateColumnError(expected, Object.keys(first).length, query);
-      }
-      const rows = objects.map((row) => Object.values(row));
-      if (method === "get") {
-        // Sin filas, Drizzle espera `undefined` y devuelve `undefined`.
-        return { rows: rows[0] as unknown[] };
-      }
-      return { rows };
+    async (sql, params, method) => {
+      const values = toSqlParams(params);
+      const rows =
+        method !== "run" && isQuery(sql)
+          ? await driver.select(sql, values)
+          : (await driver.transaction([{ sql, params: values }]))[0];
+      return shapeRows(rows, method);
+    },
+    async (batch) => {
+      const statements = batch.map((query) => ({
+        sql: query.sql,
+        params: toSqlParams(query.params),
+      }));
+      const results = await driver.transaction(statements);
+      return batch.map((query, index) => shapeRows(results[index], query.method));
     },
     { schema },
   );

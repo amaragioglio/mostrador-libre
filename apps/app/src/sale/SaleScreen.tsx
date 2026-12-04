@@ -1,5 +1,6 @@
 import {
   addLine,
+  addScaleLine,
   type Cart,
   type CartLine,
   cartTotal,
@@ -13,6 +14,8 @@ import {
   type Product,
   type Quantity,
   removeLine,
+  SaleError,
+  type ScaleBarcode,
 } from "@mostrador-libre/core";
 import { type Database, listActiveProducts, uuidv7 } from "@mostrador-libre/db";
 import { Alert, Button, Field, ProductCard } from "@mostrador-libre/ui";
@@ -22,7 +25,7 @@ import { useStoreConfiguration } from "../store/StoreConfiguration";
 import { CheckoutDialog } from "./CheckoutDialog";
 import { QuantityDialog } from "./QuantityDialog";
 import { SaleDialog } from "./SaleDialog";
-import { parseSaleSearch, resolveSaleProduct, saleMatches } from "./search";
+import { parseSaleSearch, resolveSaleProduct, resolveScaleSale, saleMatches } from "./search";
 import "./sale.css";
 
 export function SaleScreen({ database, active }: { database: Database; active: boolean }) {
@@ -105,6 +108,35 @@ export function SaleScreen({ database, active }: { database: Database; active: b
     }
     focusSearch();
   }
+  function applyScaleLine(product: Product, scale: ScaleBarcode) {
+    setError(undefined);
+    if (cart.lines.length && cart.currency !== product.price.currency) {
+      setError(t.errors.currency);
+      focusSearch();
+      return;
+    }
+    try {
+      const next = addScaleLine(cart.lines.length ? cart : emptyCart(product.price.currency), {
+        id: uuidv7(),
+        product,
+        scale,
+      });
+      cartTotal(next); // Detecta desbordes antes de reemplazar el carrito válido.
+      setCart(next);
+      setQuery("");
+      setQuantityTarget(undefined);
+    } catch (error) {
+      setError(scaleError(error));
+    }
+    focusSearch();
+  }
+  function scaleError(error: unknown): string {
+    if (error instanceof SaleError) {
+      if (error.code === "SCALE_WEIGHT_UNIT_MISMATCH") return t.errors.scaleWeightUnit;
+      if (error.code === "SCALE_AMOUNT_NO_PRICE") return t.errors.scalePrice;
+    }
+    return t.errors.add;
+  }
   function choose(product: Product, quantity: Quantity) {
     setError(undefined);
     if (cart.lines.length && cart.currency !== product.price.currency) {
@@ -119,6 +151,21 @@ export function SaleScreen({ database, active }: { database: Database; active: b
     add(product, quantity);
   }
   function submitSearch() {
+    const scaleResult = resolveScaleSale(products ?? [], query);
+    if (scaleResult.status === "ok") {
+      applyScaleLine(scaleResult.product, scaleResult.scale);
+      return;
+    }
+    if (scaleResult.status === "invalid") {
+      setError(t.errors.scale);
+      focusSearch();
+      return;
+    }
+    if (scaleResult.status === "missing") {
+      setError(t.errors.match);
+      focusSearch();
+      return;
+    }
     const parsed = parseSaleSearch(query);
     if (!parsed) {
       setError(t.errors.search);
@@ -213,9 +260,12 @@ export function SaleScreen({ database, active }: { database: Database; active: b
                 </span>
                 <span>{formatMoney(lineTotal(line), catalogLocale)}</span>
                 <div className="showcase-button-row">
-                  <Button variant="outline" onClick={() => setQuantityTarget({ line })}>
-                    {t.editQuantity}
-                  </Button>
+                  {/* Una etiqueta con importe fija el total: su cantidad no se edita. */}
+                  {!line.fixedTotal && (
+                    <Button variant="outline" onClick={() => setQuantityTarget({ line })}>
+                      {t.editQuantity}
+                    </Button>
+                  )}
                   <Button
                     variant="ghost"
                     onClick={() => {
@@ -269,8 +319,12 @@ export function SaleScreen({ database, active }: { database: Database; active: b
                 setCart(next);
                 setQuantityTarget(undefined);
                 setError(undefined);
-              } catch {
-                setError(t.errors.add);
+              } catch (error) {
+                setError(
+                  error instanceof SaleError && error.code === "FIXED_TOTAL_LINE"
+                    ? t.errors.fixedTotalLine
+                    : t.errors.add,
+                );
               }
             }
           }}

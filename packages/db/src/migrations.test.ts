@@ -68,6 +68,9 @@ describe("migraciones", () => {
     expect(tables).toEqual([
       "exchange_rates",
       "products",
+      "sale_lines",
+      "sale_payments",
+      "sales",
       "settings",
       "store_configuration",
       "users",
@@ -92,7 +95,15 @@ describe("migraciones", () => {
     for (const migration of migrations()) {
       expect(migration.sql).not.toMatch(/\b(real|float|double|numeric|decimal)\b/i);
     }
-    for (const table of ["exchange_rates", "products", "settings", "users"]) {
+    for (const table of [
+      "exchange_rates",
+      "products",
+      "sale_lines",
+      "sale_payments",
+      "sales",
+      "settings",
+      "users",
+    ]) {
       for (const column of columns(t.sqlite, table)) {
         expect(["TEXT", "INTEGER"]).toContain(column.type);
       }
@@ -107,7 +118,7 @@ describe("migraciones", () => {
     });
 
     it("precio entero que JavaScript no lee exacto (mayor que 2^53 - 1)", () => {
-      // Literal en el SQL, como lo escribiría alguien que se salta Zod y el plugin.
+      // Literal en el SQL, como lo escribiría alguien que se salta Zod y la revisión de Rust.
       expect(() => insertProduct(t.sqlite, { price_minor: "9007199254740993" })).toThrow(
         /CHECK constraint failed: products_price_minor_is_cents/,
       );
@@ -117,7 +128,7 @@ describe("migraciones", () => {
       ).toEqual({ price: "9007199254740991" });
     });
 
-    it("un REAL sin decimales se guarda como entero (el plugin de Tauri envía números como REAL)", () => {
+    it("un REAL sin decimales se guarda como entero (SQLite lo convierte al guardar)", () => {
       insertProduct(t.sqlite, { price_minor: "1250.0" });
       expect(
         t.sqlite.prepare("SELECT typeof(price_minor) AS type, price_minor FROM products").get(),

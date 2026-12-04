@@ -70,17 +70,21 @@ export async function saveExchangeRate(
 ): Promise<SavedExchangeRate> {
   const valid = exchangeRateSchema.parse(input);
   const id = uuidv7(now.getTime());
-  await db.insert(exchangeRates).values({
-    id,
-    from: valid.from,
-    to: valid.to,
-    rate: valid.rate,
-    effectiveAt: valid.effectiveAt,
-    createdBy: options.createdBy ?? null,
-    createdAt: now,
-    updatedAt: now,
-  });
-  const row = await db.select().from(exchangeRates).where(eq(exchangeRates.id, id)).get();
+  // Escribe y devuelve la fila en una sola llamada a `db_transaction` (ADR 0007).
+  const row = await db
+    .insert(exchangeRates)
+    .values({
+      id,
+      from: valid.from,
+      to: valid.to,
+      rate: valid.rate,
+      effectiveAt: valid.effectiveAt,
+      createdBy: options.createdBy ?? null,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .returning()
+    .get();
   if (!row) throw new Error(`No se pudo leer la tasa guardada ${id}`);
   return toSavedExchangeRate(row);
 }

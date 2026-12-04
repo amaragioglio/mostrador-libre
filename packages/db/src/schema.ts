@@ -1,4 +1,5 @@
 import {
+  PAYMENT_METHODS,
   QUANTITY_UNITS,
   STORE_COUNTRIES,
   STORE_LOCALES,
@@ -26,7 +27,7 @@ import {
  * - Nada se borra: los productos se desactivan con `active = 0`.
  *
  * Después de cambiar este archivo: `pnpm --filter @mostrador-libre/db db:generate`
- * y sumar la migración nueva en apps/app/src-tauri/src/lib.rs.
+ * y sumar la migración nueva en `MIGRATIONS` de apps/app/src-tauri/src/db.rs.
  */
 
 const timestamps = {
@@ -236,5 +237,222 @@ export const products = sqliteTable(
       "products_timestamps_are_integers",
       sql`typeof(${col(table.createdAt)}) = 'integer' and typeof(${col(table.updatedAt)}) = 'integer'`,
     ),
+  ],
+);
+
+/*
+ * Ventas (issue #31). Una venta son tres tablas que se escriben juntas en un solo
+ * `db_transaction` (regla 8): el encabezado, una fila por producto y una por pago.
+ *
+ * - Todo el dinero en centavos enteros de la moneda que indica la fila.
+ * - Cantidades en milésimas.
+ * - Cada pago guarda su moneda y, si no es la de la venta, la tasa usada (regla 4).
+ *   También guarda cuánto valió en la moneda de la venta: así un cierre viejo da
+ *   lo mismo aunque mañana cambie cómo se redondea una conversión.
+ * - Nada se borra (regla 6): la migración agrega triggers que rechazan `DELETE`
+ *   en las tres tablas, cualquier `UPDATE` de líneas y pagos, y en `sales` todo
+ *   `UPDATE` que no sea anular una venta vigente.
+ */
+
+const paymentMethodList = sqlList(PAYMENT_METHODS);
+
+/** Entero exacto entre `min` y 2^53 - 1 (lo que JavaScript lee sin perder nada). */
+const safeIntegerCheck = (column: AnySQLiteColumn, min: 0 | 1) =>
+  sql`typeof(${col(column)}) = 'integer' and ${col(column)} between ${sql.raw(String(min))} and ${maxSafeInteger}`;
+
+/** Tasa como texto decimal canónico (mismas reglas que `exchange_rates.rate`). */
+const decimalTextCheck = (column: AnySQLiteColumn) => {
+  const c = col(column);
+  return sql`typeof(${c}) = 'text'
+        and length(${c}) > 0
+        and ${c} not glob '*[^0-9.]*'
+        and ${c} not glob '*..*'
+        and ${c} not glob '.*'
+        and ${c} not glob '*.'
+        and instr(substr(${c}, instr(${c}, '.') + 1), '.') = 0
+        and ${c} glob '*[1-9]*'`;
+};
+
+const isoDateCheck = (column: AnySQLiteColumn) =>
+  sql`typeof(${col(column)}) = 'text' and ${col(column)} glob '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'`;
+
+/** Fecha ISO 8601, con o sin hora: la vigencia de una tasa de `core` puede traer hora. */
+const isoDateTimeCheck = (column: AnySQLiteColumn) =>
+  sql`typeof(${col(column)}) = 'text' and ${col(column)} glob '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'`;
+
+/**
+ * Una tasa guardada son cuatro columnas que van juntas: o están todas o ninguna,
+ * une dos monedas distintas y cada una tiene su formato.
+ *
+ * Cada columna se exige `is not null` de forma explícita: con una ausente, la
+ * comparación daría NULL en vez de falso y SQLite toma un CHECK en NULL como
+ * válido.
+ */
+const rateColumnsCheck = (
+  from: AnySQLiteColumn,
+  to: AnySQLiteColumn,
+  rate: AnySQLiteColumn,
+  effectiveAt: AnySQLiteColumn,
+) =>
+  sql`(${col(from)} is null and ${col(to)} is null and ${col(rate)} is null and ${col(effectiveAt)} is null)
+        or (${col(from)} is not null and ${col(to)} is not null
+          and ${col(rate)} is not null and ${col(effectiveAt)} is not null
+          and ${col(from)} in (${currencyList}) and ${col(to)} in (${currencyList})
+          and ${col(from)} != ${col(to)}
+          and ${decimalTextCheck(rate)}
+          and ${isoDateTimeCheck(effectiveAt)})`;
+
+export const sales = sqliteTable(
+  "sales",
+  {
+    id: text("id").primaryKey(),
+    /** Día calendario local de la venta ("YYYY-MM-DD"): así se lee "las ventas de hoy". */
+    saleDate: text("sale_date").notNull(),
+    currency: text("currency").notNull(),
+    /** Suma de los importes de las líneas, ya redondeados por línea. */
+    totalMinor: integer("total_minor").notNull(),
+    /** Suma de los pagos convertidos a la moneda de la venta. */
+    paidMinor: integer("paid_minor").notNull(),
+    /** Vuelto (siempre en efectivo), en `change_currency`. Null si se pagó justo. */
+    changeMinor: integer("change_minor"),
+    changeCurrency: text("change_currency"),
+    /** Tasa del vuelto si va en otra moneda que la venta; si no, las cuatro en null. */
+    changeRateFrom: text("change_rate_from"),
+    changeRateTo: text("change_rate_to"),
+    changeRate: text("change_rate"),
+    changeRateEffectiveAt: text("change_rate_effective_at"),
+    /** Quién cobró. */
+    soldBy: text("sold_by")
+      .notNull()
+      .references(() => users.id),
+    /** Anulación: las tres columnas van juntas. Una venta anulada no se borra. */
+    voidedAt: integer("voided_at", { mode: "timestamp_ms" }),
+    voidedBy: text("voided_by").references(() => users.id),
+    voidReason: text("void_reason"),
+    ...timestamps,
+  },
+  (table) => [
+    index("sales_sale_date_idx").on(table.saleDate, table.createdAt),
+    check("sales_sale_date_is_date", isoDateCheck(table.saleDate)),
+    check("sales_currency_is_supported", sql`${col(table.currency)} in (${currencyList})`),
+    check("sales_total_minor_is_cents", safeIntegerCheck(table.totalMinor, 0)),
+    check(
+      "sales_paid_covers_total",
+      sql`${safeIntegerCheck(table.paidMinor, 0)} and ${col(table.paidMinor)} >= ${col(table.totalMinor)}`,
+    ),
+    check(
+      "sales_change_is_valid",
+      sql`(${col(table.changeMinor)} is null and ${col(table.changeCurrency)} is null)
+        or (${safeIntegerCheck(table.changeMinor, 1)}
+          and ${col(table.changeCurrency)} is not null
+          and ${col(table.changeCurrency)} in (${currencyList}))`,
+    ),
+    check(
+      "sales_change_rate_is_valid",
+      sql`(${rateColumnsCheck(table.changeRateFrom, table.changeRateTo, table.changeRate, table.changeRateEffectiveAt)})
+        and ((${col(table.changeCurrency)} is null or ${col(table.changeCurrency)} = ${col(table.currency)}) = (${col(table.changeRate)} is null))
+        and (${col(table.changeRate)} is null
+          or (${col(table.currency)} in (${col(table.changeRateFrom)}, ${col(table.changeRateTo)})
+            and ${col(table.changeCurrency)} in (${col(table.changeRateFrom)}, ${col(table.changeRateTo)})))`,
+    ),
+    check(
+      "sales_void_is_complete",
+      sql`(${col(table.voidedAt)} is null and ${col(table.voidedBy)} is null and ${col(table.voidReason)} is null)
+        or (typeof(${col(table.voidedAt)}) = 'integer' and ${col(table.voidedBy)} is not null
+          and typeof(${col(table.voidReason)}) = 'text' and length(trim(${col(table.voidReason)})) > 0)`,
+    ),
+    check(
+      "sales_timestamps_are_integers",
+      sql`typeof(${col(table.createdAt)}) = 'integer' and typeof(${col(table.updatedAt)}) = 'integer'`,
+    ),
+  ],
+);
+
+export const saleLines = sqliteTable(
+  "sale_lines",
+  {
+    id: text("id").primaryKey(),
+    saleId: text("sale_id")
+      .notNull()
+      .references(() => sales.id),
+    /** Orden en el ticket, desde 0. */
+    position: integer("position").notNull(),
+    productId: text("product_id")
+      .notNull()
+      .references(() => products.id),
+    /** Nombre al momento de vender: el ticket no cambia si se renombra el producto. */
+    productName: text("product_name").notNull(),
+    /** Cantidad en milésimas de `unit` (750 = 0,750 kg; 1000 = 1 unidad). */
+    quantityMilli: integer("quantity_milli").notNull(),
+    unit: text("unit", { enum: QUANTITY_UNITS }).notNull(),
+    /** Precio congelado por unidad de venta, en la moneda de la venta. */
+    unitPriceMinor: integer("unit_price_minor").notNull(),
+    /** Importe de la línea ya redondeado al centavo. */
+    lineTotalMinor: integer("line_total_minor").notNull(),
+    /**
+     * Total fijo de una etiqueta de balanza con importe (`CartLine.fixedTotal`), en
+     * la moneda de la venta. Null si la línea se cobró como precio × cantidad.
+     * Sin esto, al leer la venta se recalcularía precio × peso y podría no
+     * coincidir con lo cobrado.
+     */
+    fixedTotalMinor: integer("fixed_total_minor"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("sale_lines_sale_position_unique").on(table.saleId, table.position),
+    check("sale_lines_position_is_valid", safeIntegerCheck(table.position, 0)),
+    check(
+      "sale_lines_product_name_is_text",
+      sql`typeof(${col(table.productName)}) = 'text' and length(trim(${col(table.productName)})) > 0`,
+    ),
+    check("sale_lines_quantity_is_milli", safeIntegerCheck(table.quantityMilli, 1)),
+    check("sale_lines_unit_is_known", sql`${col(table.unit)} in (${saleUnitList})`),
+    check("sale_lines_unit_price_is_cents", safeIntegerCheck(table.unitPriceMinor, 0)),
+    check("sale_lines_total_is_cents", safeIntegerCheck(table.lineTotalMinor, 0)),
+    check(
+      "sale_lines_fixed_total_is_valid",
+      sql`${col(table.fixedTotalMinor)} is null
+        or (${safeIntegerCheck(table.fixedTotalMinor, 0)}
+          and ${col(table.fixedTotalMinor)} = ${col(table.lineTotalMinor)})`,
+    ),
+    check("sale_lines_created_at_is_integer", sql`typeof(${col(table.createdAt)}) = 'integer'`),
+  ],
+);
+
+export const salePayments = sqliteTable(
+  "sale_payments",
+  {
+    id: text("id").primaryKey(),
+    saleId: text("sale_id")
+      .notNull()
+      .references(() => sales.id),
+    /** Orden en que se cargaron los pagos, desde 0. */
+    position: integer("position").notNull(),
+    method: text("method", { enum: PAYMENT_METHODS }).notNull(),
+    /** Monto en la moneda en que se pagó (`currency`). */
+    amountMinor: integer("amount_minor").notNull(),
+    currency: text("currency").notNull(),
+    /** Tasa usada si `currency` no es la de la venta; si no, las cuatro en null. */
+    rateFrom: text("rate_from"),
+    rateTo: text("rate_to"),
+    rate: text("rate"),
+    rateEffectiveAt: text("rate_effective_at"),
+    /** Cuánto valió este pago en la moneda de la venta (ya convertido y redondeado). */
+    valueMinor: integer("value_minor").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("sale_payments_sale_position_unique").on(table.saleId, table.position),
+    check("sale_payments_position_is_valid", safeIntegerCheck(table.position, 0)),
+    check("sale_payments_method_is_known", sql`${col(table.method)} in (${paymentMethodList})`),
+    check("sale_payments_amount_is_cents", safeIntegerCheck(table.amountMinor, 1)),
+    check("sale_payments_currency_is_supported", sql`${col(table.currency)} in (${currencyList})`),
+    check(
+      "sale_payments_rate_is_valid",
+      sql`(${rateColumnsCheck(table.rateFrom, table.rateTo, table.rate, table.rateEffectiveAt)})
+        and (${col(table.rate)} is null or ${col(table.currency)} in (${col(table.rateFrom)}, ${col(table.rateTo)}))`,
+    ),
+    check("sale_payments_value_is_cents", safeIntegerCheck(table.valueMinor, 0)),
+    check("sale_payments_created_at_is_integer", sql`typeof(${col(table.createdAt)}) = 'integer'`),
   ],
 );

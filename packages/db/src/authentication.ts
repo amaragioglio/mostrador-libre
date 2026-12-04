@@ -117,8 +117,8 @@ export function createAuthentication(db: Database, clock: () => number = Date.no
   async function signIn(id: string, pin: string): Promise<UserSession> {
     const generation = ++sessionGeneration;
     currentSession = undefined;
-    // La comparación de versión hace cada intento atómico, sin transacciones
-    // JS entre conexiones distintas del pool del plugin sql de Tauri.
+    // La comparación de versión hace cada intento atómico sin una transacción
+    // que dure entre dos llamadas a Rust (ADR 0007): leer y escribir van por separado.
     for (let retry = 0; retry < 8; retry++) {
       const now = authTimeSchema.parse(clock());
       const row = await db

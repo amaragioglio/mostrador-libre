@@ -1,6 +1,5 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { SQLInputValue } from "node:sqlite";
 import { formatMoney, money } from "@mostrador-libre/core";
 import {
   createAuthentication,
@@ -11,14 +10,11 @@ import {
 import type { Page, TestInfo } from "@playwright/test";
 import { messages } from "../src/i18n";
 import { venezuelaConfiguration } from "../src/store/test-fixtures";
-import { expect, test } from "./fixtures";
+import { expect, sqliteDriver, test } from "./fixtures";
 import { signInOwner, testOwnerName, testOwnerPin } from "./user-helpers";
 
 function database(storage: { sqlite: import("node:sqlite").DatabaseSync }) {
-  return createDatabase({
-    select: async (sql, values) => storage.sqlite.prepare(sql).all(...(values as SQLInputValue[])),
-    execute: async (sql, values) => storage.sqlite.prepare(sql).run(...(values as SQLInputValue[])),
-  });
+  return createDatabase(sqliteDriver(storage.sqlite));
 }
 
 const t = messages.store;

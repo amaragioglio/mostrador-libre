@@ -7,7 +7,7 @@ import { argentinaConfiguration } from "../store/test-fixtures";
 import { CatalogImport } from "./CatalogImport";
 
 describe("pantalla de importar catálogo", () => {
-  const database = createDatabase({ execute: async () => ({}), select: async () => [] });
+  const database = createDatabase({ select: async () => [], transaction: async () => [] });
   const html = renderToStaticMarkup(
     <StoreConfigurationContext value={argentinaConfiguration}>
       <CatalogImport database={database} onDone={() => {}} onCancel={() => {}} />
