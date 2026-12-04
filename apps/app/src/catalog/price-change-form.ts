@@ -35,6 +35,19 @@ export function roundingOptions(baseCurrency: CurrencyCode, locale: string): Rou
   return options;
 }
 
+/**
+ * Texto de una fila de la vista previa: "precio viejo → precio nuevo", o
+ * "precio · sin cambio" si no cambia (por ejemplo, un producto con precio 0,
+ * que queda fuera del cálculo).
+ */
+export function previewPrice(change: PriceChange, locale: string): string {
+  const from = formatMoney(change.from, locale);
+  if (change.from.minor === change.to.minor) {
+    return `${from} · ${messages.priceChanges.unchanged}`;
+  }
+  return `${from} → ${formatMoney(change.to, locale)}`;
+}
+
 export type PercentageFieldResult = { data: number } | { error: string };
 
 /** Pasa el texto del campo a centésimas de punto porcentual, con su error. */

@@ -1,7 +1,12 @@
-import { money, type Product } from "@mostrador-libre/core";
+import { formatMoney, money, type Product } from "@mostrador-libre/core";
 import { describe, expect, it } from "vitest";
 import { messages } from "@/i18n";
-import { parsePercentageField, priceChangesFor, roundingOptions } from "./price-change-form";
+import {
+  parsePercentageField,
+  previewPrice,
+  priceChangesFor,
+  roundingOptions,
+} from "./price-change-form";
 
 const product = (minor: number, currency: "ARS" | "USD" = "ARS", name = "Producto"): Product => ({
   id: `${name}-${minor}`,
@@ -60,8 +65,23 @@ describe("priceChangesFor", () => {
     expect(result).toEqual({ error: messages.priceChanges.errors.negativePrice });
   });
 
+  it("un producto con precio 0 no frena el lote y la vista previa dice sin cambio", () => {
+    const result = priceChangesFor([product(0, "ARS", "Variable"), product(1000)], 1000, {
+      mode: "none",
+    });
+    if (!("changes" in result)) throw new Error("debía calcular los cambios");
+    const [variable, other] = result.changes;
+    if (!variable || !other) throw new Error("faltan filas");
+    expect(previewPrice(variable, "es-AR")).toBe(
+      `${formatMoney(money(0, "ARS"), "es-AR")} · ${messages.priceChanges.unchanged}`,
+    );
+    expect(previewPrice(other, "es-AR")).toBe(
+      `${formatMoney(money(1000, "ARS"), "es-AR")} → ${formatMoney(money(1100, "ARS"), "es-AR")}`,
+    );
+  });
+
   it("traduce el precio en cero a un mensaje de la pantalla", () => {
-    const result = priceChangesFor([product(400)], 1000, { mode: "multiple", minor: 1000 });
+    const result = priceChangesFor([product(400)], -1000, { mode: "multiple", minor: 1000 });
     expect(result).toEqual({ error: messages.priceChanges.errors.zeroPrice });
   });
 });

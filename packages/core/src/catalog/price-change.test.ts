@@ -47,10 +47,58 @@ describe("computePriceChanges", () => {
     ]);
   });
 
-  it("redondea a un múltiplo en centavos (1000 = $10)", () => {
+  it("en un aumento redondea al múltiplo hacia arriba (1000 = $10)", () => {
+    // 12,34 + 10 % = 13,57 → 20,00 (el más cercano sería 10,00: bajaría)
     expect(
       computePriceChanges([product(1234, "ARS")], 1000, { mode: "multiple", minor: 1000 }),
+    ).toMatchObject([{ to: money(2000, "ARS") }]);
+  });
+
+  // Revisión de Claude Opus en #67: con el múltiplo más cercano, un aumento
+  // podía terminar bajando el precio.
+  it("un aumento nunca baja el precio por el redondeo ($1.200 + 1 %, múltiplo $1.000)", () => {
+    // 1.212 → 2.000, no 1.000
+    expect(
+      computePriceChanges([product(120000, "ARS")], 100, { mode: "multiple", minor: 100000 }),
+    ).toMatchObject([{ from: money(120000, "ARS"), to: money(200000, "ARS") }]);
+  });
+
+  it("un descuento nunca sube el precio por el redondeo ($1.800 − 1 %, múltiplo $1.000)", () => {
+    // 1.782 → 1.000, no 2.000
+    expect(
+      computePriceChanges([product(180000, "ARS")], -100, { mode: "multiple", minor: 100000 }),
+    ).toMatchObject([{ from: money(180000, "ARS"), to: money(100000, "ARS") }]);
+  });
+
+  it("un precio que ya es múltiplo exacto no se mueve de más", () => {
+    // 1.000 + 10 % = 1.100 (múltiplo de $100) y 1.000 − 10 % = 900
+    expect(
+      computePriceChanges([product(100000, "ARS")], 1000, { mode: "multiple", minor: 10000 }),
+    ).toMatchObject([{ to: money(110000, "ARS") }]);
+    expect(
+      computePriceChanges([product(100000, "ARS")], -1000, { mode: "multiple", minor: 10000 }),
+    ).toMatchObject([{ to: money(90000, "ARS") }]);
+  });
+
+  it("con 0 % el múltiplo es el más cercano", () => {
+    expect(
+      computePriceChanges([product(1234, "ARS")], 0, { mode: "multiple", minor: 1000 }),
     ).toMatchObject([{ to: money(1000, "ARS") }]);
+  });
+
+  it("deja fuera los productos con precio 0: quedan sin cambio y no frenan el resto", () => {
+    expect(
+      computePriceChanges([product(0, "ARS", "Variable"), product(1000, "ARS", "Arroz")], 1000, {
+        mode: "multiple",
+        minor: 1000,
+      }),
+    ).toMatchObject([
+      { productId: "Variable-0", from: money(0, "ARS"), to: money(0, "ARS") },
+      { productId: "Arroz-1000", to: money(2000, "ARS") },
+    ]);
+    expect(
+      computePriceChanges([product(0, "ARS", "Variable")], -10000, { mode: "none" }),
+    ).toMatchObject([{ from: money(0, "ARS"), to: money(0, "ARS") }]);
   });
 
   it("redondea a $1 (múltiplo 100)", () => {
@@ -78,10 +126,17 @@ describe("computePriceChanges", () => {
     );
   });
 
-  it("rechaza un redondeo a múltiplo que deja el precio en cero", () => {
+  it("rechaza un descuento con redondeo a múltiplo que deja el precio en cero", () => {
+    // 4,00 − 10 % = 3,60 → hacia abajo, al múltiplo de $10: 0
     expect(() =>
-      computePriceChanges([product(400, "ARS")], 1000, { mode: "multiple", minor: 1000 }),
+      computePriceChanges([product(400, "ARS")], -1000, { mode: "multiple", minor: 1000 }),
     ).toThrow(expect.objectContaining({ code: "ZERO_PRICE" }));
+  });
+
+  it("un aumento con redondeo a múltiplo ya no deja un precio en cero", () => {
+    expect(
+      computePriceChanges([product(400, "ARS")], 1000, { mode: "multiple", minor: 1000 }),
+    ).toMatchObject([{ to: money(1000, "ARS") }]);
   });
 
   it("rechaza un múltiplo de redondeo no positivo", () => {

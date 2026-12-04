@@ -36,19 +36,39 @@ export interface PriceChange {
 
 const PERCENT_DENOMINATOR = 100n * 10n ** BigInt(PERCENT_SCALE);
 
-function roundToMultiple(value: bigint, minor: number): bigint {
-  return divideRounded(value, BigInt(minor)) * BigInt(minor);
+/** División entera hacia −∞ (BigInt trunca hacia cero). */
+function floorDiv(value: bigint, divisor: bigint): bigint {
+  const quotient = value / divisor;
+  return value % divisor !== 0n && value < 0n ? quotient - 1n : quotient;
 }
 
 /**
- * Calcula el precio nuevo de cada producto con la regla de redondeo de `core`
- * (mitad alejándose de cero).
+ * Lleva `value` a un múltiplo de `minor` sin ir nunca en contra del cambio:
+ * en un aumento redondea hacia arriba y en un descuento hacia abajo. Así, en
+ * modo inflación ningún producto termina más barato por el redondeo. Con 0 %
+ * no hay dirección: va al múltiplo más cercano (mitad alejándose de cero).
+ */
+function roundToMultiple(value: bigint, minor: number, percentage: number): bigint {
+  const step = BigInt(minor);
+  if (percentage > 0) return -floorDiv(-value, step) * step;
+  if (percentage < 0) return floorDiv(value, step) * step;
+  return divideRounded(value, step) * step;
+}
+
+/**
+ * Calcula el precio nuevo de cada producto. Primero lo lleva al centavo con la
+ * regla de redondeo de `core` (mitad alejándose de cero).
  *
  * `percentage` es un entero con signo en centésimas de punto porcentual:
- * positivo sube, negativo baja. Con `{ mode: "multiple", minor }` redondea al
- * múltiplo de `minor` centavos más cercano (1000 = $10 en una moneda de 2
- * decimales); con `none` solo redondea al centavo. Falla si un precio nuevo
- * quedaría negativo o no entra en un entero seguro.
+ * positivo sube, negativo baja. Con `{ mode: "multiple", minor }` lleva además
+ * el precio a un múltiplo de `minor` centavos (1000 = $10 en una moneda de 2
+ * decimales): **hacia arriba en un aumento y hacia abajo en un descuento**, para
+ * que el redondeo nunca mueva el precio en contra del cambio. Con `none` solo
+ * redondea al centavo.
+ *
+ * Un producto con precio 0 queda fuera del cálculo: se devuelve sin cambio
+ * (`from` = `to`). Falla si un precio nuevo quedaría negativo, en cero o no
+ * entra en un entero seguro.
  */
 export function computePriceChanges(
   products: readonly Product[],
@@ -64,8 +84,12 @@ export function computePriceChanges(
   }
   const numerator = PERCENT_DENOMINATOR + BigInt(percentage);
   return products.map((product) => {
+    if (product.price.minor === 0) {
+      return Object.freeze({ productId: product.id, from: product.price, to: product.price });
+    }
     const scaled = divideRounded(BigInt(product.price.minor) * numerator, PERCENT_DENOMINATOR);
-    const rounded = rounding.mode === "multiple" ? roundToMultiple(scaled, rounding.minor) : scaled;
+    const rounded =
+      rounding.mode === "multiple" ? roundToMultiple(scaled, rounding.minor, percentage) : scaled;
     if (rounded < 0n) {
       throw new MoneyError(
         "INVALID_AMOUNT",

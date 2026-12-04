@@ -1,15 +1,15 @@
-import {
-  formatMoney,
-  type PriceChange,
-  type PriceRounding,
-  type Product,
-} from "@mostrador-libre/core";
+import type { PriceChange, PriceRounding, Product } from "@mostrador-libre/core";
 import { applyPriceChanges, type Database } from "@mostrador-libre/db";
 import { Alert, Button, Field } from "@mostrador-libre/ui";
 import { useMemo, useRef, useState } from "react";
 import { messages } from "@/i18n";
 import { useStoreConfiguration } from "../store/StoreConfiguration";
-import { parsePercentageField, priceChangesFor, roundingOptions } from "./price-change-form";
+import {
+  parsePercentageField,
+  previewPrice,
+  priceChangesFor,
+  roundingOptions,
+} from "./price-change-form";
 
 interface PriceChangesProps {
   database: Database;
@@ -136,8 +136,7 @@ export function PriceChanges({
           <ul>
             {changes.map((change) => (
               <li key={change.productId}>
-                {nameById.get(change.productId) ?? change.productId}:{" "}
-                {formatMoney(change.from, locale)} → {formatMoney(change.to, locale)}
+                {nameById.get(change.productId) ?? change.productId}: {previewPrice(change, locale)}
               </li>
             ))}
           </ul>
