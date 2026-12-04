@@ -15,6 +15,8 @@ export {
 } from "./cart";
 export { SaleError, type SaleErrorCode } from "./errors";
 export {
+  type CatalogPaymentInput,
+  catalogPayment,
   PAYMENT_METHODS,
   type Payment,
   type PaymentInput,
@@ -26,4 +28,6 @@ export {
   paymentValue,
   rateLinks,
 } from "./payment";
+export * from "./payment-method-catalog";
+export { defaultPaymentMethods } from "./payment-method-defaults";
 export { type Change, type CloseSaleOptions, closeSale, type Sale } from "./sale";

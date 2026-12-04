@@ -5,17 +5,15 @@ import { convert, type ExchangeRate } from "../money/exchange-rate";
 import type { Money } from "../money/money";
 import { exchangeRateSchema, moneySchema } from "../money/schemas";
 import { SaleError } from "./errors";
+import { PAYMENT_METHODS, type PaymentMethod, paymentMethodSchema } from "./payment-method";
+import {
+  findPaymentMethod,
+  type PaymentMethodCatalog,
+  type PaymentMethodSnapshot,
+  paymentMethodSnapshotSchema,
+} from "./payment-method-catalog";
 
-/** Medios de pago (`paymentMethod`). Cada pago de una venta se guarda por separado. */
-export const PAYMENT_METHODS = [
-  "cash",
-  "mobile_payment",
-  "transfer",
-  "card",
-  "zelle",
-  "other",
-] as const;
-export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+export { PAYMENT_METHODS, type PaymentMethod, paymentMethodSchema } from "./payment-method";
 
 /**
  * Un pago: medio, monto en la moneda en que se pagó y, si esa moneda no es la
@@ -26,12 +24,17 @@ export interface Payment {
   readonly amount: Money;
   /** `null` si se pagó en la moneda de la venta. */
   readonly exchangeRate: ExchangeRate | null;
+  /** Copia histórica del catálogo. Ausente en pagos anteriores al catálogo. */
+  readonly paymentMethod?: PaymentMethodSnapshot | undefined;
+  readonly reference?: string | undefined;
 }
 
 export interface PaymentInput {
   readonly method: PaymentMethod;
   readonly amount: Money;
   readonly exchangeRate?: ExchangeRate | null | undefined;
+  readonly paymentMethod?: PaymentMethodSnapshot | undefined;
+  readonly reference?: string | undefined;
 }
 
 /** ¿Son la misma tasa? Mismo sentido y mismo valor (la fecha puede variar). */
@@ -52,6 +55,19 @@ export function payment(input: PaymentInput): Payment {
     throw new SaleError("INVALID_PAYMENT", "El monto de un pago debe ser mayor que cero");
   }
   const rate = input.exchangeRate ?? null;
+  const snapshot = input.paymentMethod
+    ? Object.freeze(paymentMethodSnapshotSchema.parse(input.paymentMethod))
+    : undefined;
+  const reference =
+    input.reference === undefined ? undefined : paymentReferenceSchema.parse(input.reference);
+  if (snapshot) {
+    if (snapshot.legacyMethod !== input.method || snapshot.currency !== input.amount.currency) {
+      throw new SaleError("INVALID_PAYMENT", "El pago no corresponde al medio y su moneda");
+    }
+    if (snapshot.requiresReference && !reference) {
+      throw new SaleError("INVALID_PAYMENT", "El medio de pago necesita una referencia");
+    }
+  }
   if (rate && rate.from !== input.amount.currency && rate.to !== input.amount.currency) {
     throw new MoneyError(
       "CURRENCY_MISMATCH",
@@ -62,6 +78,30 @@ export function payment(input: PaymentInput): Payment {
     method: input.method,
     amount: Object.freeze({ ...input.amount }),
     exchangeRate: rate ? Object.freeze({ ...rate }) : null,
+    ...(snapshot ? { paymentMethod: snapshot } : {}),
+    ...(reference ? { reference } : {}),
+  });
+}
+
+export interface CatalogPaymentInput {
+  readonly paymentMethodId: string;
+  readonly amount: Money;
+  readonly exchangeRate?: ExchangeRate | null | undefined;
+  readonly reference?: string | undefined;
+}
+
+/** Cobro nuevo: exige un medio activo. La lectura histórica usa paymentSchema sin catálogo. */
+export function catalogPayment(catalog: PaymentMethodCatalog, input: CatalogPaymentInput): Payment {
+  const method = findPaymentMethod(catalog, input.paymentMethodId);
+  if (!method?.active) {
+    throw new SaleError("INVALID_PAYMENT", "El medio de pago no existe o está desactivado");
+  }
+  return paymentSchema.parse({
+    method: method.legacyMethod,
+    paymentMethod: method,
+    amount: input.amount,
+    exchangeRate: input.exchangeRate,
+    reference: input.reference,
   });
 }
 
@@ -94,7 +134,7 @@ export function paymentValue(p: Payment, saleCurrency: CurrencyCode): Money {
   return convert(p.amount, p.exchangeRate);
 }
 
-export const paymentMethodSchema = z.enum(PAYMENT_METHODS);
+const paymentReferenceSchema = z.string().trim().min(1).max(120);
 
 /** Pago que llega de la pantalla de cobro o de la base. */
 export const paymentSchema = z
@@ -102,6 +142,8 @@ export const paymentSchema = z
     method: paymentMethodSchema,
     amount: moneySchema,
     exchangeRate: exchangeRateSchema.nullish(),
+    paymentMethod: paymentMethodSnapshotSchema.optional(),
+    reference: paymentReferenceSchema.optional(),
   })
   .transform((value, ctx) => {
     try {

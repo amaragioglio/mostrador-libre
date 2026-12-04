@@ -142,7 +142,10 @@ export function closeSale(
 
   const overpaid = subtract(paid, total);
   const cashPaid = sum(
-    values.filter((_, i) => payments[i]?.method === "cash"),
+    values.filter((_, i) => {
+      const p = payments[i];
+      return p?.method === "cash" && (p.paymentMethod?.allowsChange ?? true);
+    }),
     cart.currency,
   );
   if (compare(overpaid, cashPaid) > 0) {
