@@ -23,6 +23,12 @@ export interface CartLine {
   readonly quantity: Quantity;
   /** Precio por unidad de venta, congelado al agregar la línea. */
   readonly unitPrice: Money;
+  /**
+   * Total fijo de la línea, en lugar de `precio × cantidad`. Lo usan las
+   * etiquetas de balanza con importe, que fijan el total exacto del artículo
+   * aunque el peso se derive del precio por kg.
+   */
+  readonly fixedTotal?: Money;
 }
 
 /** Carrito en la moneda de la venta. Inmutable: cada cambio devuelve uno nuevo. */
@@ -35,6 +41,11 @@ export interface AddLineInput {
   readonly id: string;
   readonly product: Pick<Product, "id" | "name" | "saleUnit" | "price">;
   readonly quantity: Quantity;
+  /**
+   * Total fijo de la línea, en lugar de `precio × cantidad`. El precio unitario
+   * sigue siendo el del catálogo. Lo usan las etiquetas de balanza con importe.
+   */
+  readonly fixedTotal?: Money;
 }
 
 function freezeCart(currency: CurrencyCode, lines: readonly CartLine[]): Cart {
@@ -59,6 +70,17 @@ function assertLineFitsCart(cart: Cart, line: CartLine): void {
   }
   if (line.unitPrice.minor < 0) {
     throw new SaleError("INVALID_PRICE", "El precio unitario no puede ser negativo");
+  }
+  if (line.fixedTotal) {
+    if (line.fixedTotal.currency !== cart.currency) {
+      throw new MoneyError(
+        "CURRENCY_MISMATCH",
+        `El total fijo está en ${line.fixedTotal.currency} y la venta en ${cart.currency}`,
+      );
+    }
+    if (line.fixedTotal.minor < 0) {
+      throw new SaleError("INVALID_PRICE", "El total fijo de una línea no puede ser negativo");
+    }
   }
   assertValidQuantity(line.quantity);
   if (cart.lines.some((existing) => existing.id === line.id)) {
@@ -97,6 +119,7 @@ export function addLine(cart: Cart, input: AddLineInput): Cart {
     // Copias congeladas: si quien llama cambia sus objetos después, la línea no cambia.
     quantity: Object.freeze({ ...input.quantity }),
     unitPrice: Object.freeze({ ...input.product.price }),
+    ...(input.fixedTotal ? { fixedTotal: Object.freeze({ ...input.fixedTotal }) } : {}),
   });
   assertLineFitsCart(cart, line);
   return freezeCart(cart.currency, [...cart.lines, line]);
@@ -114,6 +137,14 @@ export function removeLine(cart: Cart, lineId: string): Cart {
 export function changeLineQuantity(cart: Cart, lineId: string, qty: Quantity): Cart {
   const index = findLineIndex(cart, lineId);
   const current = cart.lines[index] as CartLine;
+  // El total fijo es el de la etiqueta: con otra cantidad ya no correspondería.
+  // Para llevar dos etiquetas iguales se escanean dos veces.
+  if (current.fixedTotal) {
+    throw new SaleError(
+      "FIXED_TOTAL_LINE",
+      `La línea ${lineId} tiene un total fijo de etiqueta: su cantidad no se cambia`,
+    );
+  }
   if (qty.unit !== current.quantity.unit) {
     throw new MoneyError(
       "UNIT_MISMATCH",
@@ -134,7 +165,7 @@ export function changeLineQuantity(cart: Cart, lineId: string, qty: Quantity): C
  * Así el ticket muestra cada importe y la suma de lo impreso es el total.
  */
 export function lineTotal(line: CartLine): Money {
-  return multiplyByQuantity(line.unitPrice, line.quantity);
+  return line.fixedTotal ?? multiplyByQuantity(line.unitPrice, line.quantity);
 }
 
 /** Total = suma de los importes ya redondeados de cada línea. */
@@ -153,6 +184,7 @@ export const cartLineSchema = z.object({
   productName: z.string().trim().min(1, "La línea necesita el nombre del producto"),
   quantity: quantitySchema,
   unitPrice: moneySchema,
+  fixedTotal: moneySchema.optional(),
 });
 
 /** Carrito guardado: valida cada línea y que todas encajen con la moneda. */
@@ -161,7 +193,14 @@ export const cartSchema = z
   .transform((value, ctx) => {
     try {
       return value.lines.reduce<Cart>((cart, line) => {
-        const frozen: CartLine = Object.freeze({ ...line });
+        const frozen: CartLine = Object.freeze({
+          id: line.id,
+          productId: line.productId,
+          productName: line.productName,
+          quantity: line.quantity,
+          unitPrice: line.unitPrice,
+          ...(line.fixedTotal ? { fixedTotal: line.fixedTotal } : {}),
+        });
         assertLineFitsCart(cart, frozen);
         return freezeCart(cart.currency, [...cart.lines, frozen]);
       }, emptyCart(value.currency));

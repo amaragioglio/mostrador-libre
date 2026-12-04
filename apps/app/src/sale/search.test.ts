@@ -1,6 +1,12 @@
 import { money, type Product } from "@mostrador-libre/core";
 import { describe, expect, it } from "vitest";
-import { parseSaleSearch, resolveSaleProduct, saleMatches } from "./search";
+import {
+  findProductByPlu,
+  parseSaleSearch,
+  resolveSaleProduct,
+  resolveScaleSale,
+  saleMatches,
+} from "./search";
 
 const rice: Product = {
   id: "rice",
@@ -38,5 +44,38 @@ describe("entrada del lector y búsqueda de venta", () => {
     expect(resolveSaleProduct(products, "Arroz", "es-AR")).toBeUndefined();
     expect(resolveSaleProduct(products, "integral", "es-AR")?.id).toBe("other");
     expect(resolveSaleProduct(products, "missing", "es-AR")).toBeUndefined();
+  });
+});
+
+describe("etiqueta de balanza en la venta", () => {
+  const weighed = {
+    ...rice,
+    id: "weighed",
+    name: "Tomate perita",
+    barcode: "00123",
+    saleUnit: "kg" as const,
+  };
+
+  it("busca el producto por su PLU y devuelve el peso", () => {
+    expect(resolveScaleSale([weighed], "2100123007509")).toEqual({
+      status: "ok",
+      product: weighed,
+      scale: { kind: "weight", plu: "00123", weight: { milli: 750, unit: "kg" } },
+    });
+  });
+
+  it("indica cuándo el PLU no existe", () => {
+    expect(resolveScaleSale([], "2100123007509")).toEqual({ status: "missing", plu: "00123" });
+    expect(findProductByPlu([weighed], "99999")).toBeUndefined();
+    expect(findProductByPlu([weighed], "00123")).toBe(weighed);
+  });
+
+  it("indica cuándo el dígito verificador no coincide", () => {
+    expect(resolveScaleSale([weighed], "2100123007500")).toEqual({ status: "invalid" });
+  });
+
+  it("deja pasar lo que no es una etiqueta de balanza", () => {
+    expect(resolveScaleSale([weighed], "00123")).toEqual({ status: "not-scale" });
+    expect(resolveScaleSale([weighed], "tomate")).toEqual({ status: "not-scale" });
   });
 });
