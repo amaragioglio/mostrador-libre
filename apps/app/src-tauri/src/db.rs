@@ -343,7 +343,9 @@ fn row_to_json(row: &SqliteRow) -> Result<ResultRow, String> {
 
 fn sql_error(error: sqlx::Error) -> String {
     let text = error.to_string();
-    if text.contains("not authorized") {
+    // SQLite lo dice de dos formas: "not authorized" al preparar la sentencia y
+    // "authorization denied" (código 23) si la niega al ejecutarla.
+    if text.contains("not authorized") || text.contains("authorization denied") {
         format!(
             "SQL no permitido: la interfaz no puede controlar la transacción ni abrir \
              otros archivos (BEGIN, COMMIT, SAVEPOINT, ATTACH, VACUUM INTO...). {text}"
